@@ -131,7 +131,7 @@ public static class JobStatus
 /// leaves out <c>Blocks</c> and <c>Results</c>; System.Text.Json binds by name).
 /// The app renders no inputs and offers no macro choices: it reads
 /// <see cref="Inputs"/> only to tell whether it can fill the package with the
-/// meeting transcript (<c>PackageFit</c>). <see cref="Macros"/> is null
+/// meeting transcript (<see cref="PackageFit"/>). <see cref="Macros"/> is null
 /// or empty when there are no choices; it is always empty at 31, where per-run
 /// choices are optional boolean inputs.
 /// </summary>
