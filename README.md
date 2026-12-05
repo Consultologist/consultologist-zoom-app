@@ -72,10 +72,12 @@ the Zoom app config and `Zoom:RedirectUri`.
 - **OAuth:** user-managed; scope `cloud_recording:read`; redirect URL
   `https://<host>/zoom/callback`.
 - **Home URL** `https://<host>/` (in-client panel). Add the panel's **capabilities**
-  (`getRunningContext`, `getMeetingContext`, `getMeetingUUID`, `getUserContext`).
+  (`getRunningContext`, `getMeetingContext`, `getMeetingUUID`, `getUserContext`,
+  `openUrl`; the last opens the web app for a workflow the panel can't fill).
 - **Domain Allow List:** the satellite's own web origin (`https://<host>`),
   `cdn.jsdelivr.net` (the Zoom Apps SDK, until it is bundled), and
-  `login.microsoftonline.com` (Entra sign-in). The engine host is **not** needed —
+  `login.microsoftonline.com` (Entra sign-in), and `app.consultologist.ai` (the web
+  app the panel links to through `openUrl`). The engine host is **not** needed —
   the app is backend-mediated, so the browser only ever calls the satellite, never
   the engine directly. This mirrors the CSP the app serves (`CspOptions`).
 - The app's **client secret** is also the key for the encrypted `X-Zoom-App-Context`
@@ -102,13 +104,27 @@ environment, and put the real `AzureAd` / `Zoom` / `Engine` settings in App Serv
 configuration. Prefer a federated credential + user-assigned managed identity over a
 client secret for the runtime.
 
+## Which workflows the app runs
+
+The app fills one input, the transcript slot, and renders no other. Before it fetches
+a transcript it reads the pinned package (`GET WorkflowPackages/Current`, the
+satellites' only contract, which changes by addition only) and starts the job when
+the package declares the slot and no other **required** input; at specVersion 31 the
+slot must also be on no channel or the `transcript` channel. Optional inputs stay
+unset, which the engine reads as `null` (at 31 that is how an optional boolean, the
+old per-run macro choice, keeps its default); macros are never offered, and a 31
+package sends none. Any other package starts nothing, and the panel shows
+*"This workflow needs the web app"* with a link to https://app.consultologist.ai.
+If the package can't be read, the job starts as before and the engine judges it.
+Works with packages at specVersion 30 and 31 alike (`PackageFit`).
+
 ## Configuration
 
 | Key | Meaning |
 |---|---|
 | `Engine:ApiHost` | The engine API base, e.g. `https://east.ca.api.consultologist.ai/api`. |
 | `Engine:AccessAsUserScope` | `api://b3866040-…/access_as_user` — the engine scope the app requests. |
-| `Engine:TranscriptInputSlot` | The declared input slot the transcript rides (stamped `transcript`). |
+| `Engine:TranscriptInputSlot` | The declared input slot the transcript rides (stamped `transcript`). See *Which workflows the app runs*. |
 | `AzureAd:*` | The app's Entra registration (tenant, client id, secret, callback). |
 | `Zoom:ClientId` / `ClientSecret` | The Zoom General app's OAuth credentials. |
 | `Zoom:RedirectUri` | `https://<host>/zoom/callback`. |
