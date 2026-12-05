@@ -50,6 +50,25 @@ async function pollJob(jobId) {
   }
 }
 
+// The pinned workflow has an input this panel can't fill: say so, and link the
+// web app. Inside Zoom the link opens in the browser through the SDK when the
+// openUrl capability is granted; otherwise it is an ordinary link.
+function showNeedsWebApp({ message, link }) {
+  const status = $('status');
+  status.textContent = '';
+  const a = document.createElement('a');
+  a.href = link;
+  a.textContent = message;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.addEventListener('click', async (e) => {
+    if (typeof zoomSdk === 'undefined') return;
+    e.preventDefault();
+    try { await zoomSdk.openUrl({ url: link }); } catch { window.open(link, '_blank', 'noopener'); }
+  });
+  status.appendChild(a);
+}
+
 async function generate() {
   if (!meetingUuid) return;
   $('generate').disabled = true;
@@ -58,6 +77,7 @@ async function generate() {
     const res = await api(`/api/meeting/${encodeURIComponent(meetingUuid)}/generate`, { method: 'POST' });
     if (res.status === 409) { setStatus('Connect your Zoom account first.'); return; }
     if (res.status === 404) { setStatus('No transcript found for this meeting yet.'); return; }
+    if (res.status === 422) { showNeedsWebApp(await res.json()); return; }
     if (!res.ok) { setStatus(`Could not start: ${res.status}`); return; }
     const { jobId } = await res.json();
     await pollJob(jobId);
@@ -73,7 +93,7 @@ async function main() {
   }
   try {
     await zoomSdk.config({
-      capabilities: ['getRunningContext', 'getMeetingContext', 'getMeetingUUID', 'getUserContext'],
+      capabilities: ['getRunningContext', 'getMeetingContext', 'getMeetingUUID', 'getUserContext', 'openUrl'],
     });
     const ctx = await zoomSdk.getRunningContext();
     if (ctx.context === 'inMeeting') {

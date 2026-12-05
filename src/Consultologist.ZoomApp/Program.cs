@@ -174,7 +174,7 @@ app.MapPost("/api/meeting/{uuid}/generate", async (
     string uuid, HttpContext http, System.Security.Claims.ClaimsPrincipal user,
     ZoomClient zoom, ZoomTokenProvider zoomTokens, EngineApiClient engine,
     IMeetingJobMap map, ZoomContextCookie contextCookie,
-    ITokenAcquisition tokenAcquisition, CancellationToken ct) =>
+    ITokenAcquisition tokenAcquisition, ILogger<Program> logger, CancellationToken ct) =>
 {
     if (MeetingMismatch(contextCookie, http, uuid) is { } mismatch)
     {
@@ -189,6 +189,18 @@ app.MapPost("/api/meeting/{uuid}/generate", async (
         return Results.Json(new { error = "zoom_not_connected" }, statusCode: StatusCodes.Status409Conflict);
     }
 
+    // Read the pinned package before fetching the transcript: a package with an
+    // input the app can't fill starts no job, and the panel sends the clinician to
+    // the web app (the engine's 31 design, part 09 § 4.4). If the package can't be
+    // read, carry on as before: the engine still judges the request at job start.
+    var bearer = await tokenAcquisition.GetAccessTokenForUserAsync(new[] { engineScope }, user: user);
+    if (await FitAsync(engine, bearer, transcriptSlot, logger, ct) is { CanRun: false })
+    {
+        return Results.Json(
+            new { error = "needs_web_app", message = PackageFit.NeedsWebApp, link = PackageFit.WebApp.ToString() },
+            statusCode: StatusCodes.Status422UnprocessableEntity);
+    }
+
     var vtt = await zoom.GetTranscriptVttAsync(zoomToken.AccessToken, uuid, ct);
     if (string.IsNullOrWhiteSpace(vtt))
     {
@@ -197,7 +209,6 @@ app.MapPost("/api/meeting/{uuid}/generate", async (
 
     var text = VttToText.ToText(vtt);
     var body = TranscriptSubmission.ForTranscript(text, transcriptSlot);
-    var bearer = await tokenAcquisition.GetAccessTokenForUserAsync(new[] { engineScope }, user: user);
     var started = await engine.StartJobAsync(bearer, body, ct);
     await map.RecordAsync(clinician, uuid, started.JobId, ct);
     return Results.Ok(new { jobId = started.JobId, statusUrl = started.StatusUrl });
@@ -219,6 +230,24 @@ app.Run();
 // store and the meeting->job map.
 static string Clinician(System.Security.Claims.ClaimsPrincipal user) =>
     user.GetObjectId() ?? throw new InvalidOperationException("No Entra object id on the signed-in user.");
+
+// The pinned package's fit for the transcript slot; null when the package can't
+// be read (the engine down or refusing, a body that isn't the contract), so the
+// caller falls back to starting the job as it did before the check existed.
+static async Task<PackageFit?> FitAsync(
+    EngineApiClient engine, string bearer, string transcriptSlot, ILogger logger, CancellationToken ct)
+{
+    try
+    {
+        return PackageFit.For(await engine.GetCurrentPackageAsync(bearer, ct), transcriptSlot);
+    }
+    catch (Exception e) when (e is EngineApiException or HttpRequestException or System.Text.Json.JsonException)
+    {
+        logger.LogWarning("Could not read the pinned workflow package; starting the job without the fit check. {Reason}",
+            e is EngineApiException api ? $"Engine returned {(int)api.StatusCode}." : e.GetType().Name);
+        return null;
+    }
+}
 
 // When Zoom signed a meeting context, the requested meeting must be that one —
 // the browser cannot substitute another. Absent a verified context (local dev,
