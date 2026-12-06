@@ -85,9 +85,13 @@ the Zoom app config and `Zoom:RedirectUri`.
   against a live launch here.
 
 ### 2. Entra app registration (for calling the engine as the clinician)
-- A confidential web app: redirect `https://<host>/signin-oidc`, a client secret or
-  certificate. This is the app's **own** Entra identity used only to sign the
-  clinician in and request the engine scope.
+- A confidential web app: redirect `https://<host>/signin-oidc`, the same sign-in
+  audience as the engine API. This is the app's **own** Entra identity used only to
+  sign the clinician in and request the engine scope.
+- No client secret: a federated credential on the registration (issuer
+  `https://login.microsoftonline.com/<tenant>/v2.0`, subject = the App Service's
+  user-assigned identity's object id, audience `api://AzureADTokenExchange`), and the
+  `AzureAd:ClientCredentials` settings below.
 
 ### 3. Admit the app to the engine (engine `docs/SATELLITE_CALLERS.md` §2)
 - `az ad sp create --id <entra-app-id>`; a tenant-wide `oauth2PermissionGrant` of
@@ -101,8 +105,8 @@ Continuous deploy is `.github/workflows/deploy.yml` (GitHub → Azure OIDC, no
 secrets) to App Service `consultologist-zoom-app`. Set the repo vars
 `AZURE_CLIENT_ID` / `AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID` and the `deploy`
 environment, and put the real `AzureAd` / `Zoom` / `Engine` settings in App Service
-configuration. Prefer a federated credential + user-assigned managed identity over a
-client secret for the runtime.
+configuration. The runtime is .NET 10 (App Service no longer offers .NET 8, whose
+support ended in November 2026).
 
 ## Which workflows the app runs
 
@@ -125,7 +129,9 @@ Works with packages at specVersion 30 and 31 alike (`PackageFit`).
 | `Engine:ApiHost` | The engine API base, e.g. `https://east.ca.api.consultologist.ai/api`. |
 | `Engine:AccessAsUserScope` | `api://b3866040-…/access_as_user` — the engine scope the app requests. |
 | `Engine:TranscriptInputSlot` | The declared input slot the transcript rides (stamped `transcript`). See *Which workflows the app runs*. |
-| `AzureAd:*` | The app's Entra registration (tenant, client id, secret, callback). |
+| `AzureAd:*` | The app's Entra registration (tenant, client id, callback). Deployed, it signs in with no secret: `AzureAd:ClientCredentials:0:SourceType` = `SignedAssertionFromManagedIdentity` and `…:ManagedIdentityClientId` = the App Service's user-assigned identity, which a federated credential on the registration trusts. Locally, `AzureAd:ClientSecret` in the git-ignored development file. |
+| `AZURE_CLIENT_ID` | The user-assigned identity's client id, so `DefaultAzureCredential` (the table stores) picks it. |
+| `Storage:TableServiceUri` | The table endpoint for the durable stores (identity-only; *Storage Table Data Contributor* for the identity). Unset = in-memory stores. |
 | `Zoom:ClientId` / `ClientSecret` | The Zoom General app's OAuth credentials. |
 | `Zoom:RedirectUri` | `https://<host>/zoom/callback`. |
 | `Zoom:Scopes` | `cloud_recording:read`. |
