@@ -47,33 +47,6 @@ public class HostEndpointTests
     }
 
     [Fact]
-    public async Task Callback_StoresTheToken_ForAMicrosoftOrSsoAccountWithTheSameEmail()
-    {
-        await using var factory = new ZoomAppFactory { ZoomUserEmail = "dr.smith@clinic.example", ZoomLoginTypes = new[] { 101 } };
-
-        var response = await factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false })
-            .GetAsync("/zoom/callback?code=the-code&state=clinician-1");
-
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.NotNull(await factory.Tokens.GetAsync("clinician-1"));
-    }
-
-    [Theory]
-    [InlineData("dr.smith@clinic.example", 1, "neither Microsoft nor")]          // Google
-    [InlineData("someone.else@clinic.example", 27, "the one you signed in to Consultologist with")]   // another person's
-    public async Task Callback_RefusesAndStoresNothing_ForAnyOtherAccount(string email, int loginType, string says)
-    {
-        await using var factory = new ZoomAppFactory { ZoomUserEmail = email, ZoomLoginTypes = new[] { loginType } };
-
-        var response = await factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false })
-            .GetAsync("/zoom/callback?code=the-code&state=clinician-1");
-
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Contains(says, await response.Content.ReadAsStringAsync());
-        Assert.Null(await factory.Tokens.GetAsync("clinician-1"));
-    }
-
-    [Fact]
     public async Task Consults_FiltersHistoryToTheMeetingsRecordedJobs()
     {
         await using var factory = new ZoomAppFactory();

@@ -11,29 +11,66 @@ namespace Consultologist.ZoomApp.Zoom;
 /// <summary>A clinician's Zoom user-OAuth tokens.</summary>
 public sealed record ZoomTokenSet(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAtUtc);
 
+/// <summary>What allowed a stored Zoom token: the clinician's tenant and the
+/// <see cref="Consultologist.ZoomApp.Core.Zoom.ZoomAccountDecision.AllowedBy"/> value, so withdrawing
+/// that approval can remove the tokens it let in.</summary>
+public sealed record ZoomTokenGrant(string TenantId, string AllowedBy);
+
 /// <summary>Where a clinician's Zoom tokens live, keyed by their Entra id. Async
 /// so a durable, encrypted per-user store (Azure Table) can back it; the in-memory
 /// default is for local/dev/test. Zoom tokens never reach the browser.</summary>
 public interface IClinicianZoomTokens
 {
+    /// <summary>Store a newly connected account's tokens with what allowed them.</summary>
+    Task StoreAsync(string clinicianId, ZoomTokenSet tokens, ZoomTokenGrant grant, CancellationToken ct = default);
+
+    /// <summary>Replace the tokens (a refresh), keeping the stored grant.</summary>
     Task StoreAsync(string clinicianId, ZoomTokenSet tokens, CancellationToken ct = default);
 
     Task<ZoomTokenSet?> GetAsync(string clinicianId, CancellationToken ct = default);
+
+    Task<ZoomTokenGrant?> GetGrantAsync(string clinicianId, CancellationToken ct = default);
+
+    /// <summary>Delete the tokens a grant allowed: one clinician's, when <paramref name="clinicianId"/>
+    /// is given, else every clinician's in <paramref name="tenantId"/>. Returns how many went.</summary>
+    Task<int> DeleteGrantedAsync(string allowedBy, string tenantId, string? clinicianId = null, CancellationToken ct = default);
 }
 
-/// <summary>In-memory <see cref="IClinicianZoomTokens"/> — local/dev/test; lost on restart.</summary>
+/// <summary>In-memory <see cref="IClinicianZoomTokens"/>: local/dev/test; lost on restart.</summary>
 public sealed class InMemoryClinicianZoomTokens : IClinicianZoomTokens
 {
-    private readonly ConcurrentDictionary<string, ZoomTokenSet> _tokens = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (ZoomTokenSet Tokens, ZoomTokenGrant? Grant)> _tokens = new(StringComparer.Ordinal);
+
+    public Task StoreAsync(string clinicianId, ZoomTokenSet tokens, ZoomTokenGrant grant, CancellationToken ct = default)
+    {
+        _tokens[clinicianId] = (tokens, grant);
+        return Task.CompletedTask;
+    }
 
     public Task StoreAsync(string clinicianId, ZoomTokenSet tokens, CancellationToken ct = default)
     {
-        _tokens[clinicianId] = tokens;
+        _tokens.AddOrUpdate(clinicianId, (tokens, null), (_, old) => (tokens, old.Grant));
         return Task.CompletedTask;
     }
 
     public Task<ZoomTokenSet?> GetAsync(string clinicianId, CancellationToken ct = default) =>
-        Task.FromResult(_tokens.TryGetValue(clinicianId, out var t) ? t : null);
+        Task.FromResult(_tokens.TryGetValue(clinicianId, out var t) ? t.Tokens : null);
+
+    public Task<ZoomTokenGrant?> GetGrantAsync(string clinicianId, CancellationToken ct = default) =>
+        Task.FromResult(_tokens.TryGetValue(clinicianId, out var t) ? t.Grant : null);
+
+    public Task<int> DeleteGrantedAsync(string allowedBy, string tenantId, string? clinicianId = null, CancellationToken ct = default)
+    {
+        var doomed = _tokens.Where(kv => kv.Value.Grant is { } g && g.AllowedBy == allowedBy && g.TenantId == tenantId
+                && (clinicianId is null || kv.Key == clinicianId))
+            .Select(kv => kv.Key).ToList();
+        foreach (var key in doomed)
+        {
+            _tokens.TryRemove(key, out _);
+        }
+
+        return Task.FromResult(doomed.Count);
+    }
 }
 
 /// <summary>
@@ -142,7 +179,7 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
     public async Task<Consultologist.ZoomApp.Core.Zoom.ZoomUser> GetUserAsync(string accessToken, CancellationToken ct = default)
     {
         var me = await SendAsync<UserResponse>(HttpMethod.Get, "users/me", accessToken, ct).ConfigureAwait(false);
-        return new Consultologist.ZoomApp.Core.Zoom.ZoomUser(me?.Email, me?.LoginTypes ?? Array.Empty<int>());
+        return new Consultologist.ZoomApp.Core.Zoom.ZoomUser(me?.Email, me?.LoginTypes ?? Array.Empty<int>(), me?.AccountId);
     }
 
     private async Task<T?> SendAsync<T>(HttpMethod method, string relativeUrl, string accessToken, CancellationToken ct)
@@ -162,7 +199,8 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
 
     private sealed record UserResponse(
         [property: JsonPropertyName("email")] string? Email,
-        [property: JsonPropertyName("login_types")] int[]? LoginTypes);
+        [property: JsonPropertyName("login_types")] int[]? LoginTypes,
+        [property: JsonPropertyName("account_id")] string? AccountId);
 
     private sealed record TokenResponse(
         [property: JsonPropertyName("access_token")] string AccessToken,

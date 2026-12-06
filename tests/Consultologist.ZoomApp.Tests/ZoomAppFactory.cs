@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Encodings.Web;
 
+using Consultologist.ZoomApp.Approvals;
 using Consultologist.ZoomApp.Core.Engine;
 using Consultologist.ZoomApp.Core.Meetings;
 using Consultologist.ZoomApp.Zoom;
@@ -33,6 +34,16 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
 {
     public IClinicianZoomTokens Tokens => Services.GetRequiredService<IClinicianZoomTokens>();
     public IMeetingJobMap Map => Services.GetRequiredService<IMeetingJobMap>();
+    public ZoomApprovals Approvals => Services.GetRequiredService<ZoomApprovals>();
+
+    /// <summary>The Entra tenant (<c>tid</c>) on the test sign-in; null leaves the claim off.</summary>
+    public string? SigninTenantId { get; init; } = Core.Zoom.ZoomAccountGate.PersonalAccountsTenant;
+
+    /// <summary>The <c>account_id</c> Zoom's <c>users/me</c> answers.</summary>
+    public string? ZoomAccountId { get; init; } = "zoom-account-1";
+
+    /// <summary>The <c>Support:Email</c> setting; null leaves it unset.</summary>
+    public string? SupportEmail { get; init; }
 
     /// <summary>The engine's <c>WorkflowPackages/Current</c> body; null answers 404, as before it was stubbed.</summary>
     public string? CurrentPackageJson { get; init; }
@@ -66,6 +77,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             ["AzureAd:TenantId"] = "00000000-0000-0000-0000-000000000000",
             ["AzureAd:ClientId"] = "11111111-1111-1111-1111-111111111111",
             ["AzureAd:CallbackPath"] = "/signin-oidc",
+            ["Support:Email"] = SupportEmail,
         }));
 
         builder.ConfigureTestServices(services =>
@@ -73,6 +85,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             // Authenticate every request as a fixed clinician.
             services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { });
+            services.AddSingleton(new TestSignin(SigninTenantId));
 
             // The engine bearer is stubbed — no real Entra token acquisition.
             var tokenAcquisition = Substitute.For<ITokenAcquisition>();
@@ -137,7 +150,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
 
         if (request.Method == HttpMethod.Get && uri.AbsolutePath.EndsWith("/users/me", StringComparison.Ordinal))
         {
-            return Json(new { email = ZoomUserEmail, login_types = ZoomLoginTypes });
+            return Json(new { email = ZoomUserEmail, login_types = ZoomLoginTypes, account_id = ZoomAccountId });
         }
 
         if (uri.AbsolutePath.EndsWith("/recordings", StringComparison.Ordinal))
@@ -172,18 +185,25 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             Task.FromResult(respond(request));
     }
 
+    private sealed record TestSignin(string? TenantId);
+
     private sealed class TestAuthHandler(
-        IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, TestSignin signin)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            var claims = new[]
+            var claims = new List<Claim>
             {
-                new Claim("http://schemas.microsoft.com/identity/claims/objectidentifier", "clinician-1"),
-                new Claim(ClaimTypes.NameIdentifier, "clinician-1"),
-                new Claim("preferred_username", "dr.smith@clinic.example"),
+                new("http://schemas.microsoft.com/identity/claims/objectidentifier", "clinician-1"),
+                new(ClaimTypes.NameIdentifier, "clinician-1"),
+                new("preferred_username", "dr.smith@clinic.example"),
             };
+            if (signin.TenantId is { } tenant)
+            {
+                claims.Add(new Claim("http://schemas.microsoft.com/identity/claims/tenantid", tenant));
+            }
+
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
         }
