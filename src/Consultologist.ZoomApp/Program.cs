@@ -124,13 +124,25 @@ var transcriptSlot = app.Configuration["Engine:TranscriptInputSlot"]
 app.MapGet("/zoom/connect", (System.Security.Claims.ClaimsPrincipal user, ZoomClient zoom) =>
     Results.Redirect(zoom.BuildAuthorizeUrl(state: Clinician(user)))).RequireAuthorization();
 
-// Zoom returns here with a code; store the clinician's token and return to the panel.
+// Zoom returns here with a code. The token is stored only for a Zoom account that
+// signs in with Microsoft or single sign-on and has the clinician's own email
+// (ZoomAccountGate); any other is refused with the reason, and nothing is kept.
 app.MapGet("/zoom/callback", async (
     string code, string? state, System.Security.Claims.ClaimsPrincipal user,
     ZoomClient zoom, IClinicianZoomTokens tokens, CancellationToken ct) =>
 {
     var clinician = Clinician(user);
     var set = await zoom.ExchangeCodeAsync(code, ct);
+    var account = await zoom.GetUserAsync(set.AccessToken, ct);
+    var decision = ZoomAccountGate.Check(account, SigninEmails(user));
+    if (!decision.Allowed)
+    {
+        var reason = System.Net.WebUtility.HtmlEncode(decision.Refusal);
+        return Results.Content(
+            $"<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><title>Consultologist for Zoom</title><p>{reason}</p><p><a href=\"/\">Back</a></p></html>",
+            "text/html", System.Text.Encoding.UTF8, StatusCodes.Status403Forbidden);
+    }
+
     await tokens.StoreAsync(clinician, set, ct);
     return Results.Redirect("/");
 }).RequireAuthorization();
@@ -230,6 +242,11 @@ app.Run();
 // store and the meeting->job map.
 static string Clinician(System.Security.Claims.ClaimsPrincipal user) =>
     user.GetObjectId() ?? throw new InvalidOperationException("No Entra object id on the signed-in user.");
+
+// The addresses on the clinician's Entra sign-in that a Zoom account's email may match.
+static IEnumerable<string?> SigninEmails(System.Security.Claims.ClaimsPrincipal user) =>
+    new[] { "email", System.Security.Claims.ClaimTypes.Email, "preferred_username", "upn", System.Security.Claims.ClaimTypes.Upn }
+        .SelectMany(type => user.FindAll(type)).Select(c => (string?)c.Value);
 
 // The pinned package's fit for the transcript slot; null when the package can't
 // be read (the engine down or refusing, a body that isn't the contract), so the

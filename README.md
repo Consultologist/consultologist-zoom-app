@@ -69,7 +69,8 @@ the Zoom app config and `Zoom:RedirectUri`.
 ## Operator runbook (deferred — not done by the scaffold)
 
 ### 1. Zoom General app (Marketplace → Develop → Build App → General app)
-- **OAuth:** user-managed; scope `cloud_recording:read`; redirect URL
+- **OAuth:** user-managed; scopes `cloud_recording:read` and `user:read` (the
+  latter reads the connected account's email and sign-in method); redirect URL
   `https://<host>/zoom/callback`.
 - **Home URL** `https://<host>/` (in-client panel). Add the panel's **capabilities**
   (`getRunningContext`, `getMeetingContext`, `getMeetingUUID`, `getUserContext`,
@@ -122,6 +123,20 @@ package sends none. Any other package starts nothing, and the panel shows
 If the package can't be read, the job starts as before and the engine judges it.
 Works with packages at specVersion 30 and 31 alike (`PackageFit`).
 
+## Which Zoom accounts can connect
+
+At connect, the app asks Zoom who the account is (`GET users/me`) and keeps the
+token only when both hold:
+
+- the account signs in to Zoom with **Microsoft** (`login_types` 27) or **single
+  sign-on** (101, an organisation's identity provider, usually Entra); Google,
+  Apple, Facebook and email-and-password accounts are refused;
+- its email is one of the addresses on the clinician's Consultologist sign-in (the
+  `email`, `preferred_username` and `upn` claims), compared without regard to case.
+
+Any other account is refused with the reason, and nothing is stored
+(`ZoomAccountGate`). The transcripts the app reads are then the clinician's own.
+
 ## Configuration
 
 | Key | Meaning |
@@ -134,7 +149,7 @@ Works with packages at specVersion 30 and 31 alike (`PackageFit`).
 | `Storage:TableServiceUri` | The table endpoint for the durable stores (identity-only; *Storage Table Data Contributor* for the identity). Unset = in-memory stores. |
 | `Zoom:ClientId` / `ClientSecret` | The Zoom General app's OAuth credentials. |
 | `Zoom:RedirectUri` | `https://<host>/zoom/callback`. |
-| `Zoom:Scopes` | `cloud_recording:read`. |
+| `Zoom:Scopes` | `cloud_recording:read` and `user:read`. |
 
 Secrets live in the git-ignored `appsettings.Development.json` (local) or App
 Service settings (deployed); the checked-in `appsettings.json` carries placeholders.

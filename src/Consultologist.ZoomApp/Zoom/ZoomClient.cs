@@ -137,6 +137,14 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
         return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>The connected account as Zoom describes it (<c>GET users/me</c>, scope
+    /// <c>user:read</c>): its email and how it signs in to Zoom.</summary>
+    public async Task<Consultologist.ZoomApp.Core.Zoom.ZoomUser> GetUserAsync(string accessToken, CancellationToken ct = default)
+    {
+        var me = await SendAsync<UserResponse>(HttpMethod.Get, "users/me", accessToken, ct).ConfigureAwait(false);
+        return new Consultologist.ZoomApp.Core.Zoom.ZoomUser(me?.Email, me?.LoginTypes ?? Array.Empty<int>());
+    }
+
     private async Task<T?> SendAsync<T>(HttpMethod method, string relativeUrl, string accessToken, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, new Uri(new Uri(_options.ApiBaseUrl), relativeUrl));
@@ -151,6 +159,10 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
         uuid.StartsWith('/') || uuid.Contains("//", StringComparison.Ordinal)
             ? Uri.EscapeDataString(Uri.EscapeDataString(uuid))
             : Uri.EscapeDataString(uuid);
+
+    private sealed record UserResponse(
+        [property: JsonPropertyName("email")] string? Email,
+        [property: JsonPropertyName("login_types")] int[]? LoginTypes);
 
     private sealed record TokenResponse(
         [property: JsonPropertyName("access_token")] string AccessToken,

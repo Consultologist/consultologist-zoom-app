@@ -37,6 +37,12 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     /// <summary>The engine's <c>WorkflowPackages/Current</c> body; null answers 404, as before it was stubbed.</summary>
     public string? CurrentPackageJson { get; init; }
 
+    /// <summary>The email Zoom's <c>users/me</c> answers for the connected account.</summary>
+    public string? ZoomUserEmail { get; init; } = "dr.smith@clinic.example";
+
+    /// <summary>The <c>login_types</c> Zoom's <c>users/me</c> answers (27 Microsoft, 101 SSO).</summary>
+    public int[] ZoomLoginTypes { get; init; } = { 27 };
+
     /// <summary>How many times the engine was asked to start a job.</summary>
     public int JobStarts => _jobStarts;
 
@@ -124,6 +130,16 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     private HttpResponseMessage ZoomStub(HttpRequestMessage request)
     {
         var uri = request.RequestUri!;
+        if (request.Method == HttpMethod.Post && uri.AbsolutePath == "/oauth/token")
+        {
+            return Json(new { access_token = "zoom-access", refresh_token = "zoom-refresh", expires_in = 3600 });
+        }
+
+        if (request.Method == HttpMethod.Get && uri.AbsolutePath.EndsWith("/users/me", StringComparison.Ordinal))
+        {
+            return Json(new { email = ZoomUserEmail, login_types = ZoomLoginTypes });
+        }
+
         if (uri.AbsolutePath.EndsWith("/recordings", StringComparison.Ordinal))
         {
             return Json(new
@@ -166,6 +182,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             {
                 new Claim("http://schemas.microsoft.com/identity/claims/objectidentifier", "clinician-1"),
                 new Claim(ClaimTypes.NameIdentifier, "clinician-1"),
+                new Claim("preferred_username", "dr.smith@clinic.example"),
             };
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
