@@ -34,6 +34,18 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     public IClinicianZoomTokens Tokens => Services.GetRequiredService<IClinicianZoomTokens>();
     public IMeetingJobMap Map => Services.GetRequiredService<IMeetingJobMap>();
 
+    /// <summary>The engine's <c>WorkflowPackages/Current</c> body; null answers 404, as before it was stubbed.</summary>
+    public string? CurrentPackageJson { get; init; }
+
+    /// <summary>How many times the engine was asked to start a job.</summary>
+    public int JobStarts => _jobStarts;
+
+    /// <summary>How many times a transcript was downloaded from Zoom.</summary>
+    public int TranscriptDownloads => _transcriptDownloads;
+
+    private int _jobStarts;
+    private int _transcriptDownloads;
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -70,9 +82,18 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
         });
     }
 
-    private static HttpResponseMessage EngineStub(HttpRequestMessage request)
+    private HttpResponseMessage EngineStub(HttpRequestMessage request)
     {
         var path = request.RequestUri!.AbsolutePath;
+        if (request.Method == HttpMethod.Get && path.EndsWith("/WorkflowPackages/Current", StringComparison.Ordinal)
+            && CurrentPackageJson is { } current)
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(current, Encoding.UTF8, "application/json"),
+            };
+        }
+
         if (request.Method == HttpMethod.Get && path.EndsWith("/Account/Jobs", StringComparison.Ordinal))
         {
             return Json(new
@@ -88,6 +109,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
 
         if (request.Method == HttpMethod.Post && path.EndsWith("/ConsultGenerationJobs", StringComparison.Ordinal))
         {
+            Interlocked.Increment(ref _jobStarts);
             return Json(new { jobId = "job-STARTED", statusUrl = "https://engine.test/api/ConsultGenerationJobs/job-STARTED" }, HttpStatusCode.Accepted);
         }
 
@@ -99,7 +121,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
         return new HttpResponseMessage(HttpStatusCode.NotFound);
     }
 
-    private static HttpResponseMessage ZoomStub(HttpRequestMessage request)
+    private HttpResponseMessage ZoomStub(HttpRequestMessage request)
     {
         var uri = request.RequestUri!;
         if (uri.AbsolutePath.EndsWith("/recordings", StringComparison.Ordinal))
@@ -115,6 +137,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
 
         if (uri.AbsolutePath.Contains("/rec/dl/", StringComparison.Ordinal))
         {
+            Interlocked.Increment(ref _transcriptDownloads);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Dr Smith>Hello.</v>\n", Encoding.UTF8, "text/vtt"),

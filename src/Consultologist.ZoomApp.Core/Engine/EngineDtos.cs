@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Consultologist.ZoomApp.Core.Engine;
@@ -125,10 +126,14 @@ public static class JobStatus
 // ----- Package discovery (GET WorkflowPackages/Current) -----
 
 /// <summary>
-/// The pin-resolved package as the setup form (and now the app) sees it. The
-/// app renders <see cref="Inputs"/> into the Adaptive Card and offers
-/// <see cref="Macros"/> as per-run choices. Mirrors the engine's
-/// <c>WorkflowPackageResponse</c>.
+/// The pin-resolved package as the engine's setup form sees it. Mirrors the
+/// members of the engine's <c>WorkflowPackageResponse</c> the app reads (it
+/// leaves out <c>Blocks</c> and <c>Results</c>; System.Text.Json binds by name).
+/// The app renders no inputs and offers no macro choices: it reads
+/// <see cref="Inputs"/> only to tell whether it can fill the package with the
+/// meeting transcript (<see cref="PackageFit"/>). <see cref="Macros"/> is null
+/// or empty when there are no choices; it is always empty at 31, where per-run
+/// choices are optional boolean inputs.
 /// </summary>
 public sealed record WorkflowPackageResponse(
     string Name,
@@ -143,7 +148,11 @@ public sealed record WorkflowPackageResponse(
     public string Ref => $"{Name}@{Version}";
 }
 
-/// <summary>One declared input slot — one typed field on the intake card.</summary>
+/// <summary>
+/// One declared input slot. Mirrors the engine's record member for member, in
+/// its order: the contract changes by addition only, so each new member is a
+/// trailing optional that is null on every package before it.
+/// </summary>
 public sealed record WorkflowPackageInputResponse(
     string Id,
     string Label,
@@ -151,7 +160,18 @@ public sealed record WorkflowPackageInputResponse(
     string? Type = null,
     IReadOnlyList<string>? Values = null,
     WorkflowPackageElementResponse? Items = null,
-    IReadOnlyList<WorkflowPackageFieldResponse>? Fields = null);
+    IReadOnlyList<WorkflowPackageFieldResponse>? Fields = null,
+    // v13: the declared content channel (transcript or form). At 31 it is
+    // filled from the input's channel, the same value as Channel.
+    string? ExpectedContent = null,
+    // v14: a union input's accepted types, in try order. Null at 31.
+    IReadOnlyList<string>? Types = null,
+    // 31: the input's format as a self-contained JSON Schema (its $refs
+    // resolved, $id URNs and titles kept). Null below 31.
+    JsonElement? Format = null,
+    // 31: the input's channel (transcript, image, ambient-note, form). Null
+    // when it has none, and below 31.
+    string? Channel = null);
 
 /// <summary>One declared field of an object input.</summary>
 public sealed record WorkflowPackageFieldResponse(
