@@ -27,6 +27,43 @@ public class ZoomAccountGateTests
     private static readonly ZoomApprovalsFor Paired = new(ClinicZoom, null);
     private static readonly ZoomApprovalsFor Excepted = new(null, ClinicZoom);
 
+    // ----- a Zoom account with another way in -----
+
+    // Every allowed connection signs in to Zoom through Microsoft (27) or SSO (101),
+    // so getting into Zoom as that user means passing their Microsoft sign-in. An
+    // account that also has another way in (a Zoom password 100, Google 1, Apple 24,
+    // Facebook 0, ...) could be signed in to without it, and the panel trusts Zoom's
+    // sign-in. No approval can let it through.
+    public static TheoryData<string, int[], ZoomApprovalsFor> OtherWaysIn => new()
+    {
+        { Personal, new[] { 27, 100 }, ZoomApprovalsFor.None },
+        { Personal, new[] { 1, 27 }, ZoomApprovalsFor.None },
+        { Clinic, new[] { 101, 100 }, Paired },
+        { Clinic, new[] { 27, 24 }, Excepted },
+        { Clinic, new[] { 101, 27, 0 }, Paired },
+    };
+
+    [Theory]
+    [MemberData(nameof(OtherWaysIn))]
+    public void A_Zoom_account_with_another_way_in_is_refused_without_a_request(string tenant, int[] loginTypes, ZoomApprovalsFor approvals)
+    {
+        var decision = ZoomAccountGate.Check(new ZoomUser(Email, loginTypes, ClinicZoom), Signin(tenant), approvals);
+
+        Assert.False(decision.Allowed);
+        Assert.Equal(ZoomAccountGate.HasAnotherWayIn, decision.Refusal);
+        Assert.Null(decision.Request);
+    }
+
+    [Theory]
+    [InlineData(new[] { 101, 27 })]
+    [InlineData(new[] { 27, 101 })]
+    public void Microsoft_and_SSO_together_are_not_another_way_in(int[] loginTypes)
+    {
+        var decision = ZoomAccountGate.Check(new ZoomUser(Email, loginTypes, ClinicZoom), Signin(Clinic), Paired);
+
+        Assert.True(decision.Allowed);
+    }
+
     // ----- personal Consultologist accounts -----
 
     [Fact]

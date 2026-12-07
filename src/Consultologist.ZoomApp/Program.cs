@@ -10,6 +10,7 @@ using Consultologist.ZoomApp.Zoom;
 using Azure.Data.Tables;
 using Azure.Identity;
 
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
@@ -78,12 +79,14 @@ if (!string.IsNullOrWhiteSpace(tableServiceUri))
     builder.Services.AddSingleton<IClinicianZoomTokens, TableClinicianZoomTokens>();
     builder.Services.AddSingleton<IMeetingJobMap, TableMeetingJobMap>();
     builder.Services.AddSingleton<IApprovalRows, TableApprovalRows>();
+    builder.Services.AddSingleton<Consultologist.ZoomApp.Panel.IPanelSignins, TablePanelSignins>();
 }
 else
 {
     builder.Services.AddSingleton<IClinicianZoomTokens, InMemoryClinicianZoomTokens>();
     builder.Services.AddSingleton<IMeetingJobMap, InMemoryMeetingJobMap>();
     builder.Services.AddSingleton<IApprovalRows, InMemoryApprovalRows>();
+    builder.Services.AddSingleton<Consultologist.ZoomApp.Panel.IPanelSignins, Consultologist.ZoomApp.Panel.InMemoryPanelSignins>();
 }
 
 builder.Services.AddSingleton<ZoomApprovals>();
@@ -124,6 +127,50 @@ app.Use(async (context, next) =>
         && !zc.IsExpired(DateTimeOffset.UtcNow))
     {
         context.RequestServices.GetRequiredService<ZoomContextCookie>().Write(context, zc);
+
+        // Every open re-decides the panel's sign-in: as the clinician this Zoom user
+        // was linked to in their normal browser (/zoom/panel-signin, or a successful
+        // Zoom connection) while that connection stands, and otherwise signed out, so
+        // a Zoom account switch on the same device never keeps the previous user's
+        // sign-in. Zoom itself names the user (the context is encrypted with the
+        // app's secret), so no browser-supplied value is trusted.
+        var signins = context.RequestServices.GetRequiredService<Consultologist.ZoomApp.Panel.IPanelSignins>();
+        var link = string.IsNullOrWhiteSpace(zc.Uid) ? null : await signins.FindAsync(zc.Uid);
+        if (link is not null
+            && await context.RequestServices.GetRequiredService<IClinicianZoomTokens>().GetGrantAsync(link.ClinicianId) is null)
+        {
+            await signins.RemoveAsync(zc.Uid);
+            link = null;
+        }
+
+        // 36 hours after the browser sign-in, the panel signs in through the browser
+        // again (Sign in), where the Microsoft policies apply afresh.
+        if (link is not null && link.IsExpired(DateTimeOffset.UtcNow))
+        {
+            link = null;
+        }
+
+        // And at every open, Microsoft is asked afresh: the clinician's refresh token
+        // is redeemed, bypassing the cached engine token, so a disabled account,
+        // revoked sessions or a reset password sign the panel out at the next open
+        // rather than when the cached token runs out (up to an hour). Any failure
+        // signs the panel out; Sign in then goes through the browser.
+        if (link is not null && !await StillSignedInAtMicrosoftAsync(context, link.ToPrincipal(zc.Uid)))
+        {
+            link = null;
+        }
+
+        if (link is not null)
+        {
+            await context.SignInAsync(
+                CookieAuthenticationDefaults.AuthenticationScheme,
+                link.ToPrincipal(zc.Uid),
+                new AuthenticationProperties { IsPersistent = true, ExpiresUtc = link.ExpiresAtUtc, AllowRefresh = false });
+        }
+        else
+        {
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
     }
 
     await next();
@@ -132,20 +179,108 @@ app.Use(async (context, next) =>
 app.UseDefaultFiles();   // serve wwwroot/index.html at "/" (the Zoom Home URL)
 app.UseStaticFiles();
 app.UseAuthentication();
+
+// A panel sign-in is good only for the Zoom user whose open made it: an /api call
+// whose current open (the verified context cookie) is another Zoom user's, or none,
+// answers 401. Browser sign-ins carry no Zoom user and pass.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api")
+        && Consultologist.ZoomApp.Panel.PanelSignin.IsForAnotherZoomUser(
+            context.User, context.RequestServices.GetRequiredService<ZoomContextCookie>().Read(context)?.Uid))
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return;
+    }
+
+    await next();
+});
+
 app.UseAuthorization();
+
+// The engine token comes from an in-memory cache that a restart empties (#16). An
+// /api call that then can't get one answers 401, so the panel signs in again,
+// rather than failing with 500.
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next();
+    }
+    catch (Exception e) when (context.Request.Path.StartsWithSegments("/api") && !context.Response.HasStarted && NeedsSignInAgain(e))
+    {
+        context.Response.Clear();
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+    }
+});
 
 var engineScope = app.Configuration["Engine:AccessAsUserScope"]
     ?? throw new InvalidOperationException("Engine:AccessAsUserScope is not configured.");
 var transcriptSlot = app.Configuration["Engine:TranscriptInputSlot"]
     ?? throw new InvalidOperationException("Engine:TranscriptInputSlot is not configured.");
 
+// Where the browser returns after connecting Zoom, when the panel sign-in sent it.
+const string ReturnCookie = "zoom_return";
+
 // ----- Sign-in for the panel -----
 
-// The panel runs in the Zoom client's own browser, with its own cookies, so its
-// first /api call is not signed in and gets 401 (ApiChallenge); app.js then comes
-// here. Signed out, the authorization challenge redirects to Microsoft and back;
-// signed in, this returns the panel to its home page.
-app.MapGet("/signin", () => Results.Redirect("/")).RequireAuthorization();
+// A browser sign-in. Signed out, the authorization challenge redirects to Microsoft
+// and back; signed in, this returns to the home page, or to the panel sign-in when
+// that sent the browser here (then=panel). Only those two places, so it can't be
+// used to redirect anywhere else.
+app.MapGet("/signin", (string? then) =>
+    Results.Redirect(then == "panel" ? "/zoom/panel-signin" : "/")).RequireAuthorization();
+
+// Sign the Zoom panel in. Microsoft's sign-in page refuses to be framed, so the
+// panel opens this in the clinician's normal browser (zoomSdk.openUrl). Here, after
+// a Microsoft sign-in and with an approved Zoom connection, it records "this Zoom
+// user is this clinician" and sends the browser back to Zoom by a deep link. Zoom
+// reopens the panel, whose encrypted context names the Zoom user, and the Home-URL
+// load signs the panel in (above). Without a connection it connects Zoom first;
+// without an engine token (the cache was emptied) it signs the browser in again.
+app.MapGet("/zoom/panel-signin", async (
+    HttpContext http, System.Security.Claims.ClaimsPrincipal user,
+    IClinicianZoomTokens tokens, ZoomTokenProvider zoomTokens, ZoomClient zoom,
+    Consultologist.ZoomApp.Panel.IPanelSignins signins, ITokenAcquisition tokenAcquisition, CancellationToken ct) =>
+{
+    var clinician = Clinician(user);
+    var zoomToken = await tokens.GetGrantAsync(clinician, ct) is null ? null : await zoomTokens.GetValidTokenAsync(clinician, ct);
+    if (zoomToken is null)
+    {
+        http.Response.Cookies.Append(ReturnCookie, "panel", new CookieOptions
+        {
+            HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, MaxAge = TimeSpan.FromMinutes(15), IsEssential = true,
+        });
+        return Results.Redirect("/zoom/connect");
+    }
+
+    try
+    {
+        await tokenAcquisition.GetAccessTokenForUserAsync(new[] { engineScope }, user: user);
+    }
+    catch (Exception e) when (NeedsSignInAgain(e))
+    {
+        await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        return Results.Redirect("/signin?then=panel");
+    }
+
+    var account = await zoom.GetUserAsync(zoomToken.AccessToken, ct);
+    if (ZoomAccountGate.HasOtherSignIn(account))
+    {
+        return Page(ZoomAccountGate.HasAnotherWayIn, StatusCodes.Status403Forbidden);
+    }
+
+    if (string.IsNullOrWhiteSpace(account.Id))
+    {
+        return Page("Zoom didn't say which Zoom user you are, so the panel can't be signed in. Try again.", StatusCodes.Status502BadGateway);
+    }
+
+    await signins.SetAsync(account.Id, Consultologist.ZoomApp.Panel.PanelSignin.From(clinician, user, DateTimeOffset.UtcNow), ct);
+    var deepLink = await zoom.CreateDeepLinkAsync(zoomToken.AccessToken, ct);
+    return deepLink is not null
+        ? Results.Redirect(deepLink)
+        : Page("You're signed in. Return to Zoom and open Consultologist again.", StatusCodes.Status200OK);
+}).RequireAuthorization();
 
 // ----- Zoom OAuth (Leg 2 connect) -----
 
@@ -160,8 +295,9 @@ app.MapGet("/zoom/connect", (System.Security.Claims.ClaimsPrincipal user, ZoomCl
 // clinician's own. A refusal an operator could approve leaves a request, and the
 // page gives its reference to quote to support. Nothing is kept on any refusal.
 app.MapGet("/zoom/callback", async (
-    string code, string? state, System.Security.Claims.ClaimsPrincipal user,
-    ZoomClient zoom, IClinicianZoomTokens tokens, ZoomApprovals approvals, IConfiguration config, CancellationToken ct) =>
+    string code, string? state, HttpContext http, System.Security.Claims.ClaimsPrincipal user,
+    ZoomClient zoom, IClinicianZoomTokens tokens, ZoomApprovals approvals,
+    Consultologist.ZoomApp.Panel.IPanelSignins signins, IConfiguration config, CancellationToken ct) =>
 {
     var clinician = Clinician(user);
     var tenant = user.GetTenantId();
@@ -172,6 +308,20 @@ app.MapGet("/zoom/callback", async (
     if (decision.Allowed)
     {
         await tokens.StoreAsync(clinician, set, new ZoomTokenGrant(tenant!, decision.AllowedBy!), ct);
+
+        // The connection also links this Zoom user to the clinician, so the panel
+        // signs in by itself the next time Zoom opens it.
+        if (!string.IsNullOrWhiteSpace(account.Id))
+        {
+            await signins.SetAsync(account.Id, Consultologist.ZoomApp.Panel.PanelSignin.From(clinician, user, DateTimeOffset.UtcNow), ct);
+        }
+
+        if (http.Request.Cookies[ReturnCookie] == "panel")
+        {
+            http.Response.Cookies.Delete(ReturnCookie, new CookieOptions { Secure = true, SameSite = SameSiteMode.Lax });
+            return Results.Redirect("/zoom/panel-signin");
+        }
+
         return Results.Redirect("/");
     }
 
@@ -283,6 +433,36 @@ app.MapGet("/api/jobs/{jobId}", async (
 
 app.Run();
 return 0;
+
+// Whether Microsoft still issues the clinician an engine token, asked afresh
+// (ForceRefresh redeems the refresh token instead of returning a cached token).
+static async Task<bool> StillSignedInAtMicrosoftAsync(HttpContext context, System.Security.Claims.ClaimsPrincipal panelUser)
+{
+    var scope = context.RequestServices.GetRequiredService<IConfiguration>()["Engine:AccessAsUserScope"];
+    try
+    {
+        await context.RequestServices.GetRequiredService<ITokenAcquisition>().GetAccessTokenForUserAsync(
+            new[] { scope! }, user: panelUser, tokenAcquisitionOptions: new TokenAcquisitionOptions { ForceRefresh = true });
+        return true;
+    }
+    catch (Exception e)
+    {
+        context.RequestServices.GetRequiredService<ILogger<Program>>().LogInformation(
+            "The panel was signed out: Microsoft did not issue a fresh engine token ({Reason}).", e.GetType().Name);
+        return false;
+    }
+}
+
+// The engine token isn't in the cache: the clinician must sign in again.
+static bool NeedsSignInAgain(Exception e) =>
+    e is MicrosoftIdentityWebChallengeUserException or Microsoft.Identity.Client.MsalUiRequiredException
+    || e.InnerException is Microsoft.Identity.Client.MsalUiRequiredException;
+
+// A small page for the clinician's browser.
+static IResult Page(string message, int status) =>
+    Results.Content(
+        $"<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><title>Consultologist for Zoom</title><p>{System.Net.WebUtility.HtmlEncode(message)}</p></html>",
+        "text/html", System.Text.Encoding.UTF8, status);
 
 // The clinician's stable id — the Entra object id — keys both the Zoom token
 // store and the meeting->job map.

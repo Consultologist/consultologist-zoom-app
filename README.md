@@ -140,7 +140,11 @@ when the account fits the clinician's Consultologist sign-in
 In every case the Zoom account's email must be one of the addresses on the
 clinician's sign-in (the `email`, `preferred_username` and `upn` claims),
 compared without regard to case. Google, Apple, Facebook and
-email-and-password Zoom accounts are always refused.
+email-and-password Zoom accounts are always refused, and so is an account that
+has Microsoft or SSO sign-in **plus** any other way in (a Zoom password, Google,
+...). The Zoom panel trusts Zoom's sign-in, so every way into the Zoom account must
+pass the clinician's Microsoft sign-in. This is checked at connect and again at
+every panel sign-in.
 
 Any refusal keeps nothing. When an approval could fix it (an organisation not
 yet paired, or a work Microsoft account needing an exception), the app records a
@@ -164,6 +168,35 @@ dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri … with
 - Re-pairing an organisation with another Zoom account deletes the Zoom tokens the old pairing allowed.
 - `withdraw` removes an approval (by the reference it was approved from) and
   deletes the stored Zoom tokens it allowed, so the change takes effect at once.
+
+## How the panel signs in
+
+Microsoft's sign-in page refuses to be shown inside another page (`X-Frame-Options: DENY`), and Zoom's panel is one. So the panel never signs in by itself; the clinician's normal browser does it:
+
+1. The panel's first `/api` call answers **401**. Inside Zoom, the panel shows **Sign in**, which opens `/zoom/panel-signin` in the normal browser (`zoomSdk.openUrl`). "Connect your Zoom account" does the same.
+2. `/zoom/panel-signin` (in the browser):
+   - signs the clinician in with Microsoft;
+   - connects Zoom first if there's no approved connection (then comes back);
+   - signs the browser in again if the engine token is gone (the cache is in memory, #16).
+
+   It then records **this Zoom user → this clinician** (table `ZoomPanelSignins`, encrypted like `ZoomTokens`) and sends the browser back to Zoom by a deep link (`POST zoomapp/deeplink`).
+3. Zoom reopens the panel. Its encrypted `X-Zoom-App-Context` names the Zoom user (`uid`). Every open re-decides the panel's sign-in:
+   - signed in as that Zoom user's linked clinician, while their Zoom connection stands;
+   - otherwise signed out, so switching Zoom accounts on one device never keeps the previous user's sign-in. A withdrawn connection also forgets the link.
+
+   The panel's sign-in carries the Zoom user it was made for. Every `/api` call checks it against the Zoom user of the current open, and answers 401 if they differ.
+
+The trust is the Zoom account's: whoever is signed in to Zoom as a linked Zoom user, on any device, gets that clinician's panel. Three things bound it:
+- **The email:** the Zoom account's email must match the clinician's.
+- **Microsoft or SSO only:** the Zoom account signs in only through Microsoft or SSO (see "Which Zoom accounts can connect"), so getting into Zoom as that user means passing their Microsoft sign-in.
+- **A 36-hour lifetime:** a panel sign-in lasts 36 hours from the browser sign-in that made it, counted from then and not from each open. After that, Sign in goes through the browser again, where the organisation's Microsoft policies apply afresh.
+- **Microsoft is asked at every open:** before the panel is signed in, the app redeems the clinician's refresh token at Microsoft, bypassing the cached engine token. A disabled account, revoked sessions or a reset password therefore sign the panel out at the next open, not when the cached token runs out (up to an hour).
+
+What the app can't check at an open: rules that need the clinician's own device or location (compliant devices, trusted locations, MFA again). The panel's Microsoft calls come from the app's server, not the clinician's device. Those rules apply at the browser sign-in, at least every 36 hours.
+
+**For clinics' Zoom admins.** The panel trusts Zoom's sign-in, so how long Zoom stays signed in matters too. A Zoom admin can make Zoom ask for the SSO sign-in again more often (Zoom's sign-in session or timeout settings for the account; see Zoom's admin documentation for the current names). Your Microsoft policies then apply each time Zoom signs in again.
+
+A successful Zoom connection records the link too, so after the first time the panel signs in silently when Zoom opens it. If the deep link fails, the browser page says to reopen the app in Zoom, which has the same effect.
 
 ## Configuration
 

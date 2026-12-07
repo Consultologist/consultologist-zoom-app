@@ -179,7 +179,28 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
     public async Task<Consultologist.ZoomApp.Core.Zoom.ZoomUser> GetUserAsync(string accessToken, CancellationToken ct = default)
     {
         var me = await SendAsync<UserResponse>(HttpMethod.Get, "users/me", accessToken, ct).ConfigureAwait(false);
-        return new Consultologist.ZoomApp.Core.Zoom.ZoomUser(me?.Email, me?.LoginTypes ?? Array.Empty<int>(), me?.AccountId);
+        return new Consultologist.ZoomApp.Core.Zoom.ZoomUser(me?.Email, me?.LoginTypes ?? Array.Empty<int>(), me?.AccountId, me?.Id);
+    }
+
+    /// <summary>A deep link that reopens this app in the Zoom client
+    /// (<c>POST zoomapp/deeplink</c>), or null when Zoom refuses. The panel is then
+    /// signed in from the Zoom user in its encrypted app context, so the link carries
+    /// nothing but where to open.</summary>
+    public async Task<string?> CreateDeepLinkAsync(string accessToken, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(_options.ApiBaseUrl), "zoomapp/deeplink"))
+        {
+            Content = JsonContent.Create(new { action = "{\"url\":\"/\"}" }),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+
+        var body = await response.Content.ReadFromJsonAsync<DeepLinkResponse>(ct).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(body?.Deeplink) ? null : body.Deeplink;
     }
 
     private async Task<T?> SendAsync<T>(HttpMethod method, string relativeUrl, string accessToken, CancellationToken ct)
@@ -197,7 +218,10 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
             ? Uri.EscapeDataString(Uri.EscapeDataString(uuid))
             : Uri.EscapeDataString(uuid);
 
+    private sealed record DeepLinkResponse([property: JsonPropertyName("deeplink")] string? Deeplink);
+
     private sealed record UserResponse(
+        [property: JsonPropertyName("id")] string? Id,
         [property: JsonPropertyName("email")] string? Email,
         [property: JsonPropertyName("login_types")] int[]? LoginTypes,
         [property: JsonPropertyName("account_id")] string? AccountId);

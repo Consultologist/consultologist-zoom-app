@@ -4,7 +4,7 @@ namespace Consultologist.ZoomApp.Core.Zoom;
 /// <param name="Email">The account's email.</param>
 /// <param name="LoginTypes">How the account signs in to Zoom (Zoom's <c>login_types</c>).</param>
 /// <param name="AccountId">The Zoom account (organisation) the user belongs to (Zoom's <c>account_id</c>).</param>
-public sealed record ZoomUser(string? Email, IReadOnlyList<int> LoginTypes, string? AccountId = null);
+public sealed record ZoomUser(string? Email, IReadOnlyList<int> LoginTypes, string? AccountId = null, string? Id = null);
 
 /// <summary>The clinician's Consultologist (Entra) sign-in.</summary>
 /// <param name="TenantId">The Entra tenant (<c>tid</c>); personal Microsoft accounts share <see cref="ZoomAccountGate.PersonalAccountsTenant"/>.</param>
@@ -48,7 +48,10 @@ public sealed record ZoomAccountDecision(bool Allowed, string? Refusal, ConnectR
 ///   <item>As an approved exception, an organisational clinician connects a Zoom account that
 ///   signs in with Microsoft, has the same email, and is the one the operator approved for them.</item>
 /// </list>
-/// The sign-in method is judged first, then the email, then the approval.
+/// Every allowed account signs in to Zoom only through Microsoft or SSO: one that
+/// also has another way in (a password, Google, ...) is refused, since the Zoom panel
+/// trusts Zoom's sign-in. The sign-in method is judged first, then the email, then
+/// the approval.
 /// </summary>
 public static class ZoomAccountGate
 {
@@ -84,6 +87,9 @@ public static class ZoomAccountGate
     public const string WorkMicrosoftNeedsApproval =
         "Your organisation's Consultologist account connects a Zoom account that uses your organisation's single sign-on. This one signs in with Microsoft, which needs approval first.";
 
+    public const string HasAnotherWayIn =
+        "This Zoom account can also be signed in to without Microsoft, for example with a password or Google. In Zoom, remove the other sign-in methods, then connect again.";
+
     public const string UnknownOrganisation =
         "Your Consultologist sign-in didn't say which organisation it belongs to. Sign out, sign in again and retry.";
 
@@ -108,12 +114,22 @@ public static class ZoomAccountGate
                 return Refuse(PersonalNeedsMicrosoft);
             }
 
+            if (HasOtherSignIn(user))
+            {
+                return Refuse(HasAnotherWayIn);
+            }
+
             return EmailMatches(user, signin) ? Allow(ByPersonalAccount) : Refuse(EmailMismatch);
         }
 
         if (!sso && !microsoft)
         {
             return Refuse(OrganisationNeedsSso);
+        }
+
+        if (HasOtherSignIn(user))
+        {
+            return Refuse(HasAnotherWayIn);
         }
 
         if (!EmailMatches(user, signin))
@@ -143,6 +159,12 @@ public static class ZoomAccountGate
             ? Allow(ByException)
             : Refuse(WorkMicrosoftNeedsApproval, ConnectRequestKind.WorkMicrosoftException);
     }
+
+    /// <summary>True when the Zoom account has a sign-in method other than Microsoft
+    /// or SSO: a way into Zoom as this user that doesn't pass their Microsoft sign-in.
+    /// Checked at connection, and again whenever the panel is signed in.</summary>
+    public static bool HasOtherSignIn(ZoomUser user) =>
+        user.LoginTypes.Any(t => t is not MicrosoftOAuth and not SingleSignOn);
 
     private static bool EmailMatches(ZoomUser user, ClinicianSignin signin)
     {

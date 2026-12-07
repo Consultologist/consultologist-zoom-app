@@ -10,12 +10,37 @@ const setStatus = (msg) => { $('status').textContent = msg; };
 
 let meetingUuid = null;
 
+// Microsoft's sign-in page refuses to be shown inside Zoom's panel, so the panel
+// signs in through the clinician's normal browser: /zoom/panel-signin signs them in
+// there (connecting Zoom first if needed) and sends them back to Zoom, which
+// reopens this panel signed in. The same page connects Zoom.
+const PANEL_SIGNIN = '/zoom/panel-signin';
+const SIGN_IN_NEEDED = 'sign-in needed';
+
+async function openPanelSignin() {
+  await zoomSdk.openUrl({ url: new URL(PANEL_SIGNIN, location.origin).href });
+  setStatus('Finish signing in in your browser. Zoom brings you back here; if it doesn\'t, close and reopen this app.');
+}
+
+function showSignIn() {
+  if (typeof zoomSdk === 'undefined') {
+    // Outside Zoom (a normal browser): sign in here.
+    location.href = '/signin';
+    return;
+  }
+  const status = $('status');
+  status.textContent = 'Sign in to Consultologist to use this app. ';
+  const button = document.createElement('button');
+  button.textContent = 'Sign in';
+  button.addEventListener('click', () => openPanelSignin().catch((e) => setStatus(`Could not open the browser: ${e.message}`)));
+  status.appendChild(button);
+}
+
 async function api(path, options) {
   const res = await fetch(path, { credentials: 'same-origin', ...options });
   if (res.status === 401) {
-    // Not signed into Microsoft Entra yet — send them through the app's sign-in.
-    location.href = '/signin';
-    throw new Error('signing in');
+    showSignIn();
+    throw new Error(SIGN_IN_NEEDED);
   }
   return res;
 }
@@ -116,9 +141,17 @@ async function main() {
       $('meeting').textContent = 'Open the app during a meeting to use its transcript.';
     }
   } catch (e) {
+    if (e.message === SIGN_IN_NEEDED) return; // the Sign in button is showing
     $('meeting').textContent = `Zoom context unavailable: ${e.message}`;
   }
 }
+
+// Inside Zoom, "connect your Zoom account" goes through the browser too.
+$('connect').addEventListener('click', (e) => {
+  if (typeof zoomSdk === 'undefined') return;
+  e.preventDefault();
+  openPanelSignin().catch((err) => setStatus(`Could not open the browser: ${err.message}`));
+});
 
 $('generate').addEventListener('click', generate);
 main();
