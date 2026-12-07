@@ -38,6 +38,7 @@ public class ApiChallengeTests
     [InlineData("/zoom/callback")]
     [InlineData("/")]
     [InlineData("/apiary")]
+    [InlineData("/signin")]
     public async Task APageLoad_KeepsTheSignInRedirect(string path)
     {
         var (context, nextCalled) = Redirect(path);

@@ -64,6 +64,30 @@ public class HostEndpointTests
     }
 
     [Fact]
+    public async Task SignIn_WhenSignedIn_ReturnsToThePanel()
+    {
+        // Signed out, /signin takes the normal Microsoft redirect (ApiChallengeTests);
+        // once signed in it sends the panel back to its home page.
+        await using var factory = new ZoomAppFactory();
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/signin");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/", response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task ThePanel_SignsInThroughTheAppsOwnSignInPage()
+    {
+        await using var factory = new ZoomAppFactory();
+        var app = await factory.CreateClient().GetStringAsync("/app.js");
+
+        Assert.Contains("location.href = '/signin'", app);
+        Assert.DoesNotContain("/MicrosoftIdentity/", app);
+    }
+
+    [Fact]
     public async Task Home_CapturesTheZoomContext_AndTheContextEndpointReturnsIt()
     {
         await using var factory = new ZoomAppFactory();

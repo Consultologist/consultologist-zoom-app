@@ -14,7 +14,7 @@ async function api(path, options) {
   const res = await fetch(path, { credentials: 'same-origin', ...options });
   if (res.status === 401) {
     // Not signed into Microsoft Entra yet — send them through the app's sign-in.
-    location.href = '/MicrosoftIdentity/Account/SignIn';
+    location.href = '/signin';
     throw new Error('signing in');
   }
   return res;
