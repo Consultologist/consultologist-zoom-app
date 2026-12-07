@@ -32,6 +32,19 @@ public class HostEndpointTests
     }
 
     [Fact]
+    public async Task Home_CarriesTheOwaspHeadersZoomRequires()
+    {
+        // Zoom's Marketplace checks the Home URL for these four (CSP is above).
+        await using var factory = new ZoomAppFactory();
+        var response = await factory.CreateClient().GetAsync("/");
+
+        Assert.Equal("max-age=31536000; includeSubDomains",
+            string.Join(' ', response.Headers.GetValues("Strict-Transport-Security")));
+        Assert.Equal("no-referrer", string.Join(' ', response.Headers.GetValues("Referrer-Policy")));
+        Assert.Equal("nosniff", string.Join(' ', response.Headers.GetValues("X-Content-Type-Options")));
+    }
+
+    [Fact]
     public async Task Home_CapturesTheZoomContext_AndTheContextEndpointReturnsIt()
     {
         await using var factory = new ZoomAppFactory();

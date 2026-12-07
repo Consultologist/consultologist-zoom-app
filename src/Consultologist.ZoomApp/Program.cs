@@ -98,6 +98,10 @@ app.Use(async (context, next) =>
 {
     context.Response.Headers["Content-Security-Policy"] = csp;
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    // Zoom's Marketplace requires these on the Home URL (its OWASP header check).
+    // The site is HTTPS-only; no-referrer keeps paths out of other sites' logs.
+    context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
     await next();
 });
 
