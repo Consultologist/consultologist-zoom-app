@@ -43,6 +43,18 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     /// <summary>When true, Zoom's deep-link API answers 403.</summary>
     public bool DeepLinkFails { get; init; }
 
+    /// <summary>When false, Zoom has no recording for the meeting yet (404, code 3301).</summary>
+    public bool TranscriptReady { get; set; } = true;
+
+    /// <summary>When true, the meeting's only VTT file is the closed captions, not the audio transcript.</summary>
+    public bool OnlyClosedCaptions { get; init; }
+
+    public Consultologist.ZoomApp.Generation.IPendingGenerations Pending =>
+        Services.GetRequiredService<Consultologist.ZoomApp.Generation.IPendingGenerations>();
+
+    public Consultologist.ZoomApp.Generation.GenerateWhenReady Poller =>
+        Services.GetRequiredService<Consultologist.ZoomApp.Generation.GenerateWhenReady>();
+
     /// <summary>When set, the test sign-in is a panel sign-in made for this Zoom user.</summary>
     public string? PanelZoomUser { get; init; }
 
@@ -73,6 +85,9 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     /// <summary>How many times a transcript was downloaded from Zoom.</summary>
     public int TranscriptDownloads => _transcriptDownloads;
 
+    /// <summary>The path of the last file downloaded from Zoom.</summary>
+    public string? LastDownload { get; private set; }
+
     private int _jobStarts;
     private int _transcriptDownloads;
 
@@ -91,6 +106,8 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             ["AzureAd:ClientId"] = "11111111-1111-1111-1111-111111111111",
             ["AzureAd:CallbackPath"] = "/signin-oidc",
             ["Support:Email"] = SupportEmail,
+            // The poller's timer never fires in a test; tests call RunOnceAsync.
+            ["Generation:PollSeconds"] = "86400",
         }));
 
         builder.ConfigureTestServices(services =>
@@ -183,17 +200,26 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
 
         if (uri.AbsolutePath.EndsWith("/recordings", StringComparison.Ordinal))
         {
+            if (!TranscriptReady)
+            {
+                return Json(new { code = 3301, message = "This recording does not exist." }, HttpStatusCode.NotFound);
+            }
+
             return Json(new
             {
-                recording_files = new[]
-                {
-                    new { file_type = "TRANSCRIPT", file_extension = "VTT", download_url = "https://zoom.us/rec/dl/transcript" },
-                },
+                recording_files = OnlyClosedCaptions
+                    ? new[] { new { file_type = "CC", file_extension = "VTT", recording_type = "closed_caption", download_url = "https://zoom.us/rec/dl/captions" } }
+                    : new[]
+                    {
+                        new { file_type = "CC", file_extension = "VTT", recording_type = "closed_caption", download_url = "https://zoom.us/rec/dl/captions" },
+                        new { file_type = "TRANSCRIPT", file_extension = "VTT", recording_type = "audio_transcript", download_url = "https://zoom.us/rec/dl/transcript" },
+                    },
             });
         }
 
         if (uri.AbsolutePath.Contains("/rec/dl/", StringComparison.Ordinal))
         {
+            LastDownload = uri.AbsolutePath;
             Interlocked.Increment(ref _transcriptDownloads);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

@@ -148,26 +148,36 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
     }
 
     /// <summary>
-    /// The meeting's speaker-labeled VTT transcript, or null when the meeting has
-    /// no transcript recording (transcription is the clinic's Zoom feature; we run
-    /// no STT). Zoom double-encodes meeting UUIDs that start with '/' or contain
-    /// '//'.
+    /// Where the meeting's audio transcript can be downloaded, or null when Zoom has
+    /// none yet: no recording (Zoom answers 404), or the recording not yet processed.
+    /// Only the audio transcript counts (<c>file_type</c> TRANSCRIPT, or
+    /// <c>recording_type</c> audio_transcript); the closed-caption VTT is the live
+    /// captions, not the transcript. Zoom double-encodes meeting UUIDs that start
+    /// with '/' or contain '//'. Transcription is the clinic's Zoom feature; we run no STT.
     /// </summary>
-    public async Task<string?> GetTranscriptVttAsync(string accessToken, string meetingUuid, CancellationToken ct = default)
+    public async Task<string?> FindTranscriptAsync(string accessToken, string meetingUuid, CancellationToken ct = default)
     {
-        var recordings = await SendAsync<RecordingsResponse>(
-            HttpMethod.Get, $"meetings/{EncodeMeetingId(meetingUuid)}/recordings", accessToken, ct).ConfigureAwait(false);
-
-        var transcript = recordings?.RecordingFiles?.FirstOrDefault(f =>
-            string.Equals(f.FileType, "TRANSCRIPT", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(f.FileExtension, "VTT", StringComparison.OrdinalIgnoreCase));
-
-        if (transcript?.DownloadUrl is not { Length: > 0 } url)
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, new Uri(new Uri(_options.ApiBaseUrl), $"meetings/{EncodeMeetingId(meetingUuid)}/recordings"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            return null;
+            return null; // no recording for this meeting (yet)
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        response.EnsureSuccessStatusCode();
+        var recordings = await response.Content.ReadFromJsonAsync<RecordingsResponse>(ct).ConfigureAwait(false);
+        var transcript = recordings?.RecordingFiles?.FirstOrDefault(f =>
+            string.Equals(f.FileType, "TRANSCRIPT", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(f.RecordingType, "audio_transcript", StringComparison.OrdinalIgnoreCase));
+        return transcript?.DownloadUrl is { Length: > 0 } url ? url : null;
+    }
+
+    /// <summary>Downloads a transcript found by <see cref="FindTranscriptAsync"/>.</summary>
+    public async Task<string> DownloadTranscriptAsync(string accessToken, string downloadUrl, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
@@ -237,5 +247,6 @@ public sealed class ZoomClient(HttpClient http, IOptions<ZoomOptions> options)
     private sealed record RecordingFile(
         [property: JsonPropertyName("file_type")] string? FileType,
         [property: JsonPropertyName("file_extension")] string? FileExtension,
+        [property: JsonPropertyName("recording_type")] string? RecordingType,
         [property: JsonPropertyName("download_url")] string? DownloadUrl);
 }
