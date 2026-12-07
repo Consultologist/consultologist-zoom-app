@@ -7,12 +7,15 @@ namespace Consultologist.ZoomApp.Tests;
 public class CspPolicyTests
 {
     [Fact]
-    public void Build_FramesZoomOnly_AndAllowsTheSdkCdn_ByDefault()
+    public void Build_FramesZoomOnly_AndAllowsOnlySelfScripts_ByDefault()
     {
         var csp = CspPolicy.Build(new CspOptions());
 
         Assert.Contains("frame-ancestors https://zoom.us https://*.zoom.us https://*.zoomgov.com", csp);
-        Assert.Contains("script-src 'self' https://cdn.jsdelivr.net", csp);
+        // The Zoom Apps SDK is served from the app itself: Zoom's Marketplace
+        // refuses cdn.jsdelivr.net (it serves user-generated content).
+        Assert.Contains("script-src 'self';", csp);
+        Assert.DoesNotContain("cdn.jsdelivr.net", csp);
         Assert.Contains("default-src 'self'", csp);
         Assert.Contains("connect-src 'self'", csp);
         // Backend-mediated: no engine origin is granted to the browser.

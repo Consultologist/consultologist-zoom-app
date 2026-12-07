@@ -4,7 +4,7 @@ namespace Consultologist.ZoomApp.Core.Security;
 /// The Content-Security-Policy the Home URL serves. A Zoom General app runs as a
 /// webview framed by the Zoom client, so <c>frame-ancestors</c> must permit Zoom
 /// (and nothing else — the app is never framed elsewhere). The panel loads the
-/// Zoom Apps SDK (script) and calls only the satellite's own origin (the app is
+/// Zoom Apps SDK (from its own origin) and calls only the satellite's own origin (the app is
 /// backend-mediated — the browser never calls the engine, so no engine origin is
 /// needed here); Entra sign-in is a top-level navigation to login.microsoftonline.com.
 /// The framing/script origins are configurable so a deployment can tighten them.
@@ -17,9 +17,9 @@ public sealed class CspOptions
     public IReadOnlyList<string> FrameAncestors { get; set; } =
         new[] { "https://zoom.us", "https://*.zoom.us", "https://*.zoomgov.com" };
 
-    /// <summary>Script sources — self plus the Zoom Apps SDK CDN (until the SDK is bundled).</summary>
-    public IReadOnlyList<string> ScriptSrc { get; set; } =
-        new[] { "'self'", "https://cdn.jsdelivr.net" };
+    /// <summary>Script sources — self only: the Zoom Apps SDK is served from the app
+    /// (wwwroot/vendor), since Zoom's Domain Allow List refuses cdn.jsdelivr.net.</summary>
+    public IReadOnlyList<string> ScriptSrc { get; set; } = new[] { "'self'" };
 }
 
 /// <summary>Builds the CSP header value from <see cref="CspOptions"/> — pure and testable.</summary>

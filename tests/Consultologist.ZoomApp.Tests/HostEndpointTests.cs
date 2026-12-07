@@ -45,6 +45,25 @@ public class HostEndpointTests
     }
 
     [Fact]
+    public async Task Home_LoadsTheZoomSdkFromTheAppItself()
+    {
+        await using var factory = new ZoomAppFactory();
+        var client = factory.CreateClient();
+
+        var home = await client.GetStringAsync("/");
+        Assert.DoesNotContain("cdn.jsdelivr.net", home);
+        Assert.Contains("<script type=\"module\" src=\"/app.js\">", home);
+
+        var app = await client.GetStringAsync("/app.js");
+        Assert.Contains("from '/vendor/zoom-appssdk/0.16.0/sdk.es.js'", app);
+
+        var sdk = await client.GetAsync("/vendor/zoom-appssdk/0.16.0/sdk.es.js");
+        Assert.Equal(HttpStatusCode.OK, sdk.StatusCode);
+        Assert.Equal("text/javascript", sdk.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("export { module as default }", await sdk.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Home_CapturesTheZoomContext_AndTheContextEndpointReturnsIt()
     {
         await using var factory = new ZoomAppFactory();

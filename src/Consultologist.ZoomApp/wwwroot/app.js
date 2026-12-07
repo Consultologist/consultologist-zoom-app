@@ -2,7 +2,8 @@
 // two legs through this app's own backend: list the meeting's consults (Leg 1)
 // and generate one from the meeting transcript (Leg 2). No engine calls, no
 // tokens here — the backend holds the clinician's Entra and Zoom tokens.
-'use strict';
+// A module (strict by default): the SDK is imported from this app's own origin.
+import zoomSdk from '/vendor/zoom-appssdk/0.16.0/sdk.es.js';
 
 const $ = (id) => document.getElementById(id);
 const setStatus = (msg) => { $('status').textContent = msg; };
