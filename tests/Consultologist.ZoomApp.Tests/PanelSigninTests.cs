@@ -164,11 +164,10 @@ public class PanelSigninTests
         var response = await HomeAs(factory, "zoom-user-1");
 
         Assert.True(SignsIn(response));
-        var cookie = Cookies(response).Single(c => c.StartsWith(AuthCookie + "=", StringComparison.Ordinal));
-        var expires = DateTimeOffset.Parse(
-            cookie.Split(';').Select(p => p.Trim()).Single(p => p.StartsWith("expires=", StringComparison.OrdinalIgnoreCase))["expires=".Length..],
-            System.Globalization.CultureInfo.InvariantCulture);
-        Assert.InRange(expires, linkedAt.Add(PanelSignin.Lifetime).AddMinutes(-1), linkedAt.Add(PanelSignin.Lifetime).AddMinutes(1));
+        var html = await response.Content.ReadAsStringAsync();
+        var token = System.Text.RegularExpressions.Regex.Match(html, "<meta name=\"consultologist-panel\" content=\"([^\"]+)\"").Groups[1].Value;
+        var payload = factory.Services.GetRequiredService<PanelTokens>().Read(token, DateTimeOffset.UtcNow);
+        Assert.InRange(payload!.ExpiresAtUtc, linkedAt.Add(PanelSignin.Lifetime).AddMinutes(-1), linkedAt.Add(PanelSignin.Lifetime).AddMinutes(1));
     }
 
     [Fact]
@@ -243,9 +242,10 @@ public class PanelSigninTests
 
         var response = await HomeAs(factory, "zoom-user-1");
 
-        var signIn = Cookies(response).Single(c => c.StartsWith(AuthCookie + "=", StringComparison.Ordinal));
+        // The panel's sign-in now travels in the page (#25); the meeting cookie stays
+        // partitioned for a browser that keeps it.
         var context = Cookies(response).Single(c => c.StartsWith(ZoomContextCookie.CookieName + "=", StringComparison.Ordinal));
-        foreach (var cookie in new[] { signIn, context })
+        foreach (var cookie in new[] { context })
         {
             Assert.Contains("partitioned", cookie, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("samesite=none", cookie, StringComparison.OrdinalIgnoreCase);
@@ -433,9 +433,10 @@ public class PanelSigninTests
         return NoRedirects(factory).SendAsync(request);
     }
 
-    // A sign-in cookie, as opposed to its deletion ("name=;", a sign-out).
+    // Signed in: the page carries the panel token (#25), the panel's sign-in now
+    // that Zoom's panel browser keeps no cookies.
     private static bool SignsIn(HttpResponseMessage response) =>
-        Cookies(response).Any(c => c.StartsWith(AuthCookie + "=", StringComparison.Ordinal) && !c.StartsWith(AuthCookie + "=;", StringComparison.Ordinal));
+        response.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("<meta name=\"consultologist-panel\"", StringComparison.Ordinal);
 
     private static IEnumerable<string> Cookies(HttpResponseMessage response) =>
         response.Headers.TryGetValues("Set-Cookie", out var values) ? values : Array.Empty<string>();

@@ -55,6 +55,9 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     public Consultologist.ZoomApp.Generation.GenerateWhenReady Poller =>
         Services.GetRequiredService<Consultologist.ZoomApp.Generation.GenerateWhenReady>();
 
+    /// <summary>When true, requests arrive without a sign-in (as the Zoom panel's do).</summary>
+    public bool SignedOut { get; init; }
+
     /// <summary>When set, the test sign-in is a panel sign-in made for this Zoom user.</summary>
     public string? PanelZoomUser { get; init; }
 
@@ -115,7 +118,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             // Authenticate every request as a fixed clinician.
             services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { });
-            services.AddSingleton(new TestSignin(SigninTenantId, PanelZoomUser));
+            services.AddSingleton(new TestSignin(SigninTenantId, PanelZoomUser, SignedOut));
 
             // The engine bearer is stubbed — no real Entra token acquisition.
             var tokenAcquisition = Substitute.For<ITokenAcquisition>();
@@ -239,7 +242,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             Task.FromResult(respond(request));
     }
 
-    private sealed record TestSignin(string? TenantId, string? PanelZoomUser);
+    private sealed record TestSignin(string? TenantId, string? PanelZoomUser, bool SignedOut = false);
 
     private sealed class TestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, TestSignin signin)
@@ -247,6 +250,11 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
+            if (signin.SignedOut)
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
+
             var claims = new List<Claim>
             {
                 new("http://schemas.microsoft.com/identity/claims/objectidentifier", "clinician-1"),
