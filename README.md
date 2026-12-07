@@ -76,11 +76,12 @@ the Zoom app config and `Zoom:RedirectUri`.
   (`getRunningContext`, `getMeetingContext`, `getMeetingUUID`, `getUserContext`,
   `openUrl`; the last opens the web app for a workflow the panel can't fill).
 - **Domain Allow List:** the satellite's own web origin (`https://<host>`),
-  `cdn.jsdelivr.net` (the Zoom Apps SDK, until it is bundled), and
   `login.microsoftonline.com` (Entra sign-in), and `app.consultologist.ai` (the web
   app the panel links to through `openUrl`). The engine host is **not** needed —
   the app is backend-mediated, so the browser only ever calls the satellite, never
-  the engine directly. This mirrors the CSP the app serves (`CspOptions`).
+  the engine directly. The Zoom Apps SDK is served from the app itself (`wwwroot/vendor`): Zoom refuses
+  `cdn.jsdelivr.net` because it serves user-generated content. This mirrors the CSP
+  the app serves (`CspOptions`).
 - The app's **client secret** is also the key for the encrypted `X-Zoom-App-Context`
   header (`ZoomAppContext`, AES-256-GCM, key = SHA-256(secret)). Verify decryption
   against a live launch here.

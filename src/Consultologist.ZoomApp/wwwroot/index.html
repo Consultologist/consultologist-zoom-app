@@ -4,12 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Consultologist for Zoom</title>
-  <!--
-    The Zoom Apps SDK. Loaded from a CDN for the no-build scaffold; a deployed
-    app bundles @zoom/appssdk. The panel talks ONLY to this app's own backend —
-    never to the engine directly, and it never holds a token.
-  -->
-  <script src="https://cdn.jsdelivr.net/npm/@zoom/appssdk@0.16.0/dist/index.umd.min.js"></script>
   <style>
     body { font: 14px system-ui, sans-serif; margin: 0; padding: 16px; color: #1a1a1a; }
     h1 { font-size: 16px; margin: 0 0 12px; }
@@ -29,6 +23,8 @@
   <h2 style="font-size:14px;">This meeting's consults</h2>
   <ul id="consults"><li class="muted">None yet.</li></ul>
   <div id="status"></div>
-  <script src="/app.js"></script>
+  <!-- app.js imports the Zoom Apps SDK, served from this app (wwwroot/vendor).
+       The panel talks ONLY to this app's own backend and never holds a token. -->
+  <script type="module" src="/app.js"></script>
 </body>
 </html>
