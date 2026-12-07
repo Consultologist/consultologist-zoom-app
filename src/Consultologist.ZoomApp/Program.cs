@@ -45,6 +45,13 @@ builder.Services.Configure<CookieAuthenticationOptions>(
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
     });
 
+// The panel's fetch calls to /api/* get 401, not a cross-origin redirect to
+// Microsoft that fetch cannot follow (ApiChallenge). Wraps Identity.Web's handler.
+builder.Services.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.OpenIdConnectOptions>(
+    OpenIdConnectDefaults.AuthenticationScheme,
+    options => options.Events.OnRedirectToIdentityProvider =
+        Consultologist.ZoomApp.Security.ApiChallenge.AnswerApiWith401(options.Events.OnRedirectToIdentityProvider));
+
 builder.Services.AddAuthorization();
 builder.Services.AddDataProtection();
 builder.Services.AddControllersWithViews(); // brings in the Identity.Web UI sign-in/out endpoints
