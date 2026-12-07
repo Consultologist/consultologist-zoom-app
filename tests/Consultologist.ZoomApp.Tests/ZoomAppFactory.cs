@@ -35,6 +35,19 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
     public IClinicianZoomTokens Tokens => Services.GetRequiredService<IClinicianZoomTokens>();
     public IMeetingJobMap Map => Services.GetRequiredService<IMeetingJobMap>();
     public ZoomApprovals Approvals => Services.GetRequiredService<ZoomApprovals>();
+    public Consultologist.ZoomApp.Panel.IPanelSignins PanelSignins => Services.GetRequiredService<Consultologist.ZoomApp.Panel.IPanelSignins>();
+
+    /// <summary>The <c>id</c> Zoom's <c>users/me</c> answers (the <c>uid</c> in the app context).</summary>
+    public string ZoomUserId { get; init; } = "zoom-user-1";
+
+    /// <summary>When true, Zoom's deep-link API answers 403.</summary>
+    public bool DeepLinkFails { get; init; }
+
+    /// <summary>When set, the test sign-in is a panel sign-in made for this Zoom user.</summary>
+    public string? PanelZoomUser { get; init; }
+
+    /// <summary>When true, engine token acquisition throws the MSAL "sign in again" challenge.</summary>
+    public bool EngineTokenMissing { get; set; }
 
     /// <summary>The Entra tenant (<c>tid</c>) on the test sign-in; null leaves the claim off.</summary>
     public string? SigninTenantId { get; init; } = Core.Zoom.ZoomAccountGate.PersonalAccountsTenant;
@@ -85,11 +98,19 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             // Authenticate every request as a fixed clinician.
             services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>("Test", _ => { });
-            services.AddSingleton(new TestSignin(SigninTenantId));
+            services.AddSingleton(new TestSignin(SigninTenantId, PanelZoomUser));
 
             // The engine bearer is stubbed — no real Entra token acquisition.
             var tokenAcquisition = Substitute.For<ITokenAcquisition>();
-            tokenAcquisition.ReturnsForAll(Task.FromResult("test-bearer"));
+            // The overload the app calls: (scopes, authenticationScheme, tenantId, user, options).
+            tokenAcquisition.GetAccessTokenForUserAsync(
+                    Arg.Any<IEnumerable<string>>(), Arg.Any<string?>(), Arg.Any<string?>(),
+                    Arg.Any<ClaimsPrincipal?>(), Arg.Any<TokenAcquisitionOptions?>())
+                .Returns(_ => EngineTokenMissing
+                    ? throw new MicrosoftIdentityWebChallengeUserException(
+                        new Microsoft.Identity.Client.MsalUiRequiredException("no_tokens", "No token in the cache."),
+                        new[] { "api://engine/access_as_user" })
+                    : Task.FromResult("test-bearer"));
             services.RemoveAll<ITokenAcquisition>();
             services.AddSingleton(tokenAcquisition);
 
@@ -150,7 +171,14 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
 
         if (request.Method == HttpMethod.Get && uri.AbsolutePath.EndsWith("/users/me", StringComparison.Ordinal))
         {
-            return Json(new { email = ZoomUserEmail, login_types = ZoomLoginTypes, account_id = ZoomAccountId });
+            return Json(new { id = ZoomUserId, email = ZoomUserEmail, login_types = ZoomLoginTypes, account_id = ZoomAccountId });
+        }
+
+        if (request.Method == HttpMethod.Post && uri.AbsolutePath.EndsWith("/zoomapp/deeplink", StringComparison.Ordinal))
+        {
+            return DeepLinkFails
+                ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+                : Json(new { deeplink = "zoommtg://zoom.us/test-deeplink" });
         }
 
         if (uri.AbsolutePath.EndsWith("/recordings", StringComparison.Ordinal))
@@ -185,7 +213,7 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             Task.FromResult(respond(request));
     }
 
-    private sealed record TestSignin(string? TenantId);
+    private sealed record TestSignin(string? TenantId, string? PanelZoomUser);
 
     private sealed class TestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, TestSignin signin)
@@ -202,6 +230,11 @@ public sealed class ZoomAppFactory : WebApplicationFactory<Program>
             if (signin.TenantId is { } tenant)
             {
                 claims.Add(new Claim("http://schemas.microsoft.com/identity/claims/tenantid", tenant));
+            }
+
+            if (signin.PanelZoomUser is { } zoomUser)
+            {
+                claims.Add(new Claim(Consultologist.ZoomApp.Panel.PanelSignin.ZoomUserClaim, zoomUser));
             }
 
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
