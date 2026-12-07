@@ -17,9 +17,16 @@ let meetingUuid = null;
 const PANEL_SIGNIN = '/zoom/panel-signin';
 const SIGN_IN_NEEDED = 'sign-in needed';
 
-async function openPanelSignin() {
+// One view at a time: signed out (only the sign-in) or signed in (the meeting).
+function show(view) {
+  $('loading').hidden = true;
+  $('signed-out').hidden = view !== 'signed-out';
+  $('signed-in').hidden = view !== 'signed-in';
+}
+
+async function openPanelSignin(statusId) {
   await zoomSdk.openUrl({ url: new URL(PANEL_SIGNIN, location.origin).href });
-  setStatus('Finish signing in in your browser. Zoom brings you back here; if it doesn\'t, close and reopen this app.');
+  $(statusId).textContent = 'Finish signing in in your browser. Zoom brings you back here; if it doesn\'t, close and reopen this app.';
 }
 
 // Why the app refused the call: which check failed, no personal detail.
@@ -30,23 +37,8 @@ const REASONS = {
 };
 
 function showSignIn(reason) {
-  if (typeof zoomSdk === 'undefined') {
-    // Outside Zoom (a normal browser): sign in here.
-    location.href = '/signin';
-    return;
-  }
-  const status = $('status');
-  status.textContent = 'Sign in to Consultologist to use this app. ';
-  const button = document.createElement('button');
-  button.textContent = 'Sign in';
-  button.addEventListener('click', () => openPanelSignin().catch((e) => setStatus(`Could not open the browser: ${e.message}`)));
-  status.appendChild(button);
-  if (reason) {
-    const why = document.createElement('p');
-    why.className = 'muted';
-    why.textContent = `(${REASONS[reason] ?? reason})`;
-    status.appendChild(why);
-  }
+  show('signed-out');
+  $('reason').textContent = reason ? `(${REASONS[reason] ?? reason})` : '';
 }
 
 async function api(path, options) {
@@ -101,7 +93,6 @@ function showNeedsWebApp({ message, link }) {
   a.target = '_blank';
   a.rel = 'noopener noreferrer';
   a.addEventListener('click', async (e) => {
-    if (typeof zoomSdk === 'undefined') return;
     e.preventDefault();
     try { await zoomSdk.openUrl({ url: link }); } catch { window.open(link, '_blank', 'noopener'); }
   });
@@ -126,27 +117,38 @@ async function generate() {
 }
 
 async function main() {
-  if (typeof zoomSdk === 'undefined') {
-    $('meeting').textContent = 'Open this inside Zoom to use it.';
-    return;
-  }
+  // Outside Zoom the SDK refuses to configure: say where the app works.
   try {
     await zoomSdk.config({
       capabilities: ['getRunningContext', 'getMeetingContext', 'getMeetingUUID', 'getUserContext', 'openUrl'],
     });
+  } catch {
+    show('signed-out');
+    $('signed-out-message').textContent = 'Open this app inside Zoom to use it.';
+    $('signin').hidden = true;
+    return;
+  }
+
+  // Signed in first: the meeting view only once the app knows who this is. The
+  // context call also gives the server-verified meeting (the signed
+  // X-Zoom-App-Context), which the panel prefers over the browser value.
+  let verifiedMeeting = null;
+  try {
+    const c = await api('/api/meeting/context');
+    if (c.ok) verifiedMeeting = (await c.json()).meetingId ?? null;
+  } catch (e) {
+    if (e.message === SIGN_IN_NEEDED) return; // the sign-in view is showing
+    showSignIn(null);
+    $('signin-status').textContent = `Could not reach Consultologist: ${e.message}`;
+    return;
+  }
+
+  show('signed-in');
+  try {
     const ctx = await zoomSdk.getRunningContext();
     if (ctx.context === 'inMeeting') {
       const { meetingUUID } = await zoomSdk.getMeetingUUID();
-      meetingUuid = meetingUUID;
-      // Prefer the server-verified meeting (from the signed X-Zoom-App-Context)
-      // over the browser value when the backend has one.
-      try {
-        const c = await api('/api/meeting/context');
-        if (c.ok) {
-          const verified = await c.json();
-          if (verified.meetingId) meetingUuid = verified.meetingId;
-        }
-      } catch { /* fall back to the SDK value */ }
+      meetingUuid = verifiedMeeting ?? meetingUUID;
       $('meeting').textContent = 'In meeting.';
       $('generate').disabled = false;
       await loadConsults();
@@ -154,16 +156,18 @@ async function main() {
       $('meeting').textContent = 'Open the app during a meeting to use its transcript.';
     }
   } catch (e) {
-    if (e.message === SIGN_IN_NEEDED) return; // the Sign in button is showing
+    if (e.message === SIGN_IN_NEEDED) return;
     $('meeting').textContent = `Zoom context unavailable: ${e.message}`;
   }
 }
 
-// Inside Zoom, "connect your Zoom account" goes through the browser too.
+$('signin').addEventListener('click', () =>
+  openPanelSignin('signin-status').catch((e) => { $('signin-status').textContent = `Could not open the browser: ${e.message}`; }));
+
+// "Connect your Zoom account" goes through the browser too.
 $('connect').addEventListener('click', (e) => {
-  if (typeof zoomSdk === 'undefined') return;
   e.preventDefault();
-  openPanelSignin().catch((err) => setStatus(`Could not open the browser: ${err.message}`));
+  openPanelSignin('status').catch((err) => setStatus(`Could not open the browser: ${err.message}`));
 });
 
 $('generate').addEventListener('click', generate);

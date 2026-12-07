@@ -34,7 +34,8 @@ public static class CspPolicy
             "default-src 'self'",
             $"script-src {scriptSrc}",
             "connect-src 'self'",
-            "style-src 'self' 'unsafe-inline'",
+            // One stylesheet (wwwroot/app.css) and no inline styles anywhere (#21).
+            "style-src 'self'",
             "img-src 'self' data:",
             "base-uri 'self'",
             "form-action 'self' https://login.microsoftonline.com https://zoom.us",

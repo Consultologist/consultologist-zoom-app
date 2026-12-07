@@ -1,0 +1,78 @@
+/*
+  The one stylesheet for the panel and the app's own browser pages (#21).
+  Colours follow the viewer's setting, light or dark (system/auto), through
+  prefers-color-scheme; color-scheme lets form controls and scrollbars follow.
+  Every text/background pair meets WCAG AA contrast in both themes.
+  No inline styles anywhere, so the CSP's style-src is 'self' alone.
+*/
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --muted: #595959;      /* 7.0:1 on --bg */
+  --border: #dcdcdc;
+  --accent: #0e63c7;     /* button background; --accent-fg on it 5.8:1 */
+  --accent-fg: #ffffff;
+  --link: #0b5cb5;       /* 6.5:1 on --bg */
+  --focus: #0e63c7;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --fg: #f2f2f2;
+    --muted: #b8b8b8;    /* 8.4:1 on --bg */
+    --border: #3d3d3d;
+    --accent: #5aa2ff;   /* --accent-fg on it 7.2:1 */
+    --accent-fg: #0b1220;
+    --link: #8ab8ff;     /* 8.2:1 on --bg */
+    --focus: #8ab8ff;
+  }
+}
+
+[hidden] { display: none !important; }
+
+html { background: var(--bg); }
+
+body {
+  margin: 0;
+  padding: 16px;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+main { max-width: 40rem; }
+
+h1 { font-size: 16px; margin: 0 0 12px; }
+h2 { font-size: 14px; margin: 20px 0 8px; }
+
+p { margin: 0 0 12px; }
+
+a { color: var(--link); }
+
+.muted { color: var(--muted); }
+
+button, a.button {
+  font: inherit;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+button:disabled { opacity: .55; cursor: default; }
+
+button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+ul.list { list-style: none; padding: 0; margin: 0; }
+ul.list li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+
+#status { margin-top: 12px; white-space: pre-wrap; }
