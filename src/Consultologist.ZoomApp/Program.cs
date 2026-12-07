@@ -343,9 +343,8 @@ app.MapGet("/zoom/callback", async (
             : $"To ask for it, email {support} and quote the reference {reference}.");
     }
 
-    var body = string.Concat(paragraphs.Select(p => $"<p>{System.Net.WebUtility.HtmlEncode(p)}</p>"));
     return Results.Content(
-        $"<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><title>Consultologist for Zoom</title>{body}<p><a href=\"/\">Back</a></p></html>",
+        Consultologist.ZoomApp.Security.HtmlPage.Render(paragraphs, backLink: true),
         "text/html", System.Text.Encoding.UTF8, StatusCodes.Status403Forbidden);
 }).RequireAuthorization();
 
@@ -468,7 +467,7 @@ static bool NeedsSignInAgain(Exception e) =>
 // A small page for the clinician's browser.
 static IResult Page(string message, int status) =>
     Results.Content(
-        $"<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><title>Consultologist for Zoom</title><p>{System.Net.WebUtility.HtmlEncode(message)}</p></html>",
+        Consultologist.ZoomApp.Security.HtmlPage.Render(new[] { message }),
         "text/html", System.Text.Encoding.UTF8, status);
 
 // The clinician's stable id — the Entra object id — keys both the Zoom token

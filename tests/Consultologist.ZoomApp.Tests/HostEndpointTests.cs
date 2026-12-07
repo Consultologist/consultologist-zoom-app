@@ -83,7 +83,8 @@ public class HostEndpointTests
         await using var factory = new ZoomAppFactory();
         var app = await factory.CreateClient().GetStringAsync("/app.js");
 
-        Assert.Contains("location.href = '/signin'", app);
+        // Inside Zoom the panel signs in through the browser (PanelSigninTests);
+        // it never points at the Identity.Web UI pages the app doesn't have.
         Assert.DoesNotContain("/MicrosoftIdentity/", app);
     }
 

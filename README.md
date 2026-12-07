@@ -169,6 +169,12 @@ dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri … with
 - `withdraw` removes an approval (by the reference it was approved from) and
   deletes the stored Zoom tokens it allowed, so the change takes effect at once.
 
+## How the panel looks
+
+The panel opens on a single **Sign in** screen and shows the meeting view (Generate, the meeting's consults) only once signed in. Outside Zoom it says to open the app inside Zoom.
+
+The panel and the app's own browser pages share one stylesheet (`wwwroot/app.css`). Its colours follow the viewer's setting, light or dark (system/auto, through `prefers-color-scheme`), with WCAG AA contrast in both. There are no inline styles, so the CSP's `style-src` is `'self'` alone.
+
 ## How the panel signs in
 
 Microsoft's sign-in page refuses to be shown inside another page (`X-Frame-Options: DENY`), and Zoom's panel is one. So the panel never signs in by itself; the clinician's normal browser does it:

@@ -3,26 +3,33 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>Consultologist for Zoom</title>
-  <style>
-    body { font: 14px system-ui, sans-serif; margin: 0; padding: 16px; color: #1a1a1a; }
-    h1 { font-size: 16px; margin: 0 0 12px; }
-    button, a.btn { font: inherit; padding: 8px 12px; border-radius: 6px; border: 1px solid #2d6cdf;
-      background: #2d6cdf; color: #fff; cursor: pointer; text-decoration: none; display: inline-block; }
-    button:disabled { opacity: .5; cursor: default; }
-    .muted { color: #666; }
-    ul { list-style: none; padding: 0; } li { padding: 6px 0; border-bottom: 1px solid #eee; }
-    #status { margin-top: 12px; white-space: pre-wrap; }
-  </style>
+  <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
-  <h1>Consultologist</h1>
-  <div id="meeting" class="muted">Reading meeting context…</div>
-  <p><button id="generate" disabled>Generate consult from this meeting's transcript</button></p>
-  <p class="muted">Transcription is Zoom's — <a id="connect" href="/zoom/connect">connect your Zoom account</a> so this app can read the meeting transcript.</p>
-  <h2 style="font-size:14px;">This meeting's consults</h2>
-  <ul id="consults"><li class="muted">None yet.</li></ul>
-  <div id="status"></div>
+  <main>
+    <h1>Consultologist</h1>
+    <p id="loading" class="muted">Loading…</p>
+
+    <!-- Signed out (or outside Zoom): only the sign-in. -->
+    <section id="signed-out" hidden>
+      <p id="signed-out-message">Sign in to Consultologist to use this app.</p>
+      <p><button id="signin" type="button">Sign in</button></p>
+      <p id="signin-status" class="muted" aria-live="polite"></p>
+      <p id="reason" class="muted"></p>
+    </section>
+
+    <!-- Signed in: the meeting view. -->
+    <section id="signed-in" hidden>
+      <p id="meeting" class="muted"></p>
+      <p><button id="generate" type="button" disabled>Generate consult from this meeting's transcript</button></p>
+      <p class="muted">Transcription is Zoom's: <a id="connect" href="/zoom/panel-signin">connect your Zoom account</a> so this app can read the meeting transcript.</p>
+      <h2>This meeting's consults</h2>
+      <ul id="consults" class="list"><li class="muted">None yet.</li></ul>
+      <div id="status" aria-live="polite"></div>
+    </section>
+  </main>
   <!-- app.js imports the Zoom Apps SDK, served from this app (wwwroot/vendor).
        The panel talks ONLY to this app's own backend and never holds a token. -->
   <script type="module" src="/app.js"></script>
