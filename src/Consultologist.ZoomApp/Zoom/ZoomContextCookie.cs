@@ -24,13 +24,16 @@ public sealed class ZoomContextCookie(IDataProtectionProvider provider)
     public void Write(HttpContext http, ZoomContext context)
     {
         var payload = _protector.Protect(JsonSerializer.SerializeToUtf8Bytes(context, Json));
-        http.Response.Cookies.Append(CookieName, Convert.ToBase64String(payload), new CookieOptions
+        var options = new CookieOptions
         {
             HttpOnly = true,
             Secure = true,
             SameSite = SameSiteMode.None,
             IsEssential = true,
-        });
+        };
+        // Third-party inside Zoom's page: Chromium keeps it only when Partitioned (#20).
+        options.Extensions.Add("Partitioned");
+        http.Response.Cookies.Append(CookieName, Convert.ToBase64String(payload), options);
     }
 
     public ZoomContext? Read(HttpContext http)

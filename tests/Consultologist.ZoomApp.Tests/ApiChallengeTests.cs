@@ -30,6 +30,7 @@ public class ApiChallengeTests
 
         Assert.Equal(StatusCodes.Status401Unauthorized, context.Context.Response.StatusCode);
         Assert.True(context.Context.Handled);
+        Assert.Equal("not-signed-in", context.Context.Response.Headers[ApiChallenge.ReasonHeader].ToString());
         Assert.False(nextCalled());
     }
 

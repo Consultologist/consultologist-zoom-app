@@ -233,6 +233,73 @@ public class PanelSigninTests
     }
 
     [Fact]
+    public async Task ThePanelsCookies_ArePartitioned_SoZoomsEmbeddedBrowserKeepsThem()
+    {
+        // The panel is embedded in Zoom's page, so to it the app's cookies are
+        // third-party; Chromium keeps those only when Partitioned (CHIPS) (#20).
+        await using var factory = new ZoomAppFactory();
+        await Connect(factory);
+        await NoRedirects(factory).GetAsync("/zoom/panel-signin");
+
+        var response = await HomeAs(factory, "zoom-user-1");
+
+        var signIn = Cookies(response).Single(c => c.StartsWith(AuthCookie + "=", StringComparison.Ordinal));
+        var context = Cookies(response).Single(c => c.StartsWith(ZoomContextCookie.CookieName + "=", StringComparison.Ordinal));
+        foreach (var cookie in new[] { signIn, context })
+        {
+            Assert.Contains("partitioned", cookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("samesite=none", cookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task SigningThePanelOut_DeletesThePartitionedCookie()
+    {
+        // A partitioned cookie is deleted only by a deletion that is partitioned too.
+        await using var factory = new ZoomAppFactory();
+
+        var response = await HomeAs(factory, "zoom-user-9");
+
+        var deletion = Cookies(response).Single(c => c.StartsWith(AuthCookie + "=;", StringComparison.Ordinal));
+        Assert.Contains("partitioned", deletion, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task An401_SaysWhy_WhenThePanelSigninIsForAnotherZoomUser()
+    {
+        await using var factory = new ZoomAppFactory { PanelZoomUser = "zoom-user-1" };
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost/") });
+        var open = new HttpRequestMessage(HttpMethod.Get, "/");
+        open.Headers.Add("X-Zoom-App-Context", MakeContext("zoom-user-2"));
+        await client.SendAsync(open);
+
+        var response = await client.GetAsync("/api/meeting/context");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("different-zoom-user", response.Headers.GetValues(Consultologist.ZoomApp.Security.ApiChallenge.ReasonHeader).Single());
+    }
+
+    [Fact]
+    public async Task An401_SaysWhy_WhenTheEngineTokenIsGone()
+    {
+        await using var factory = new ZoomAppFactory { EngineTokenMissing = true };
+
+        var response = await factory.CreateClient().GetAsync("/api/jobs/job-1");
+
+        Assert.Equal("sign-in-again", response.Headers.GetValues(Consultologist.ZoomApp.Security.ApiChallenge.ReasonHeader).Single());
+    }
+
+    [Fact]
+    public async Task ThePanel_ShowsTheReasonForA401()
+    {
+        await using var factory = new ZoomAppFactory();
+        var app = await factory.CreateClient().GetStringAsync("/app.js");
+
+        Assert.Contains("X-Consultologist-Reason", app);
+    }
+
+    [Fact]
     public async Task Home_ForAnUnlinkedZoomUser_DoesNotSignIn()
     {
         await using var factory = new ZoomAppFactory();
