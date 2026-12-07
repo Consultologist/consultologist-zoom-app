@@ -14,13 +14,29 @@ public static class ApiChallenge
 {
     public static readonly PathString ApiPrefix = "/api";
 
+    /// <summary>Why an /api call was refused, for the panel to show: one of
+    /// <see cref="NotSignedIn"/>, <see cref="DifferentZoomUser"/>, <see cref="SignInAgain"/>.
+    /// No personal detail, only which check failed.</summary>
+    public const string ReasonHeader = "X-Consultologist-Reason";
+
+    public const string NotSignedIn = "not-signed-in";
+    public const string DifferentZoomUser = "different-zoom-user";
+    public const string SignInAgain = "sign-in-again";
+
+    /// <summary>Answers 401 with the reason.</summary>
+    public static void Refuse(HttpResponse response, string reason)
+    {
+        response.StatusCode = StatusCodes.Status401Unauthorized;
+        response.Headers[ReasonHeader] = reason;
+    }
+
     /// <summary>Wraps the existing OnRedirectToIdentityProvider handler.</summary>
     public static Func<RedirectContext, Task> AnswerApiWith401(Func<RedirectContext, Task> next) =>
         context =>
         {
             if (context.Request.Path.StartsWithSegments(ApiPrefix))
             {
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                Refuse(context.Response, NotSignedIn);
                 context.HandleResponse();
                 return Task.CompletedTask;
             }

@@ -22,7 +22,14 @@ async function openPanelSignin() {
   setStatus('Finish signing in in your browser. Zoom brings you back here; if it doesn\'t, close and reopen this app.');
 }
 
-function showSignIn() {
+// Why the app refused the call: which check failed, no personal detail.
+const REASONS = {
+  'not-signed-in': 'not signed in',
+  'different-zoom-user': 'signed in for a different Zoom user',
+  'sign-in-again': 'the sign-in needs renewing',
+};
+
+function showSignIn(reason) {
   if (typeof zoomSdk === 'undefined') {
     // Outside Zoom (a normal browser): sign in here.
     location.href = '/signin';
@@ -34,12 +41,18 @@ function showSignIn() {
   button.textContent = 'Sign in';
   button.addEventListener('click', () => openPanelSignin().catch((e) => setStatus(`Could not open the browser: ${e.message}`)));
   status.appendChild(button);
+  if (reason) {
+    const why = document.createElement('p');
+    why.className = 'muted';
+    why.textContent = `(${REASONS[reason] ?? reason})`;
+    status.appendChild(why);
+  }
 }
 
 async function api(path, options) {
   const res = await fetch(path, { credentials: 'same-origin', ...options });
   if (res.status === 401) {
-    showSignIn();
+    showSignIn(res.headers.get('X-Consultologist-Reason'));
     throw new Error(SIGN_IN_NEEDED);
   }
   return res;

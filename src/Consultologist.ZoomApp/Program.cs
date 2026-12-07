@@ -44,6 +44,11 @@ builder.Services.Configure<CookieAuthenticationOptions>(
     {
         options.Cookie.SameSite = SameSiteMode.None;
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+        // Zoom embeds the panel in its own page, so to the panel this cookie is
+        // third-party; Chromium (Zoom's browser) keeps it only when Partitioned
+        // (CHIPS). In a normal browser, where the app is the top-level site, it
+        // behaves as before. Deletions carry it too, so a sign-out removes it (#20).
+        options.Cookie.Extensions.Add("Partitioned");
     });
 
 // The panel's fetch calls to /api/* get 401, not a cross-origin redirect to
@@ -189,7 +194,8 @@ app.Use(async (context, next) =>
         && Consultologist.ZoomApp.Panel.PanelSignin.IsForAnotherZoomUser(
             context.User, context.RequestServices.GetRequiredService<ZoomContextCookie>().Read(context)?.Uid))
     {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        Consultologist.ZoomApp.Security.ApiChallenge.Refuse(
+            context.Response, Consultologist.ZoomApp.Security.ApiChallenge.DifferentZoomUser);
         return;
     }
 
@@ -210,7 +216,8 @@ app.Use(async (context, next) =>
     catch (Exception e) when (context.Request.Path.StartsWithSegments("/api") && !context.Response.HasStarted && NeedsSignInAgain(e))
     {
         context.Response.Clear();
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        Consultologist.ZoomApp.Security.ApiChallenge.Refuse(
+            context.Response, Consultologist.ZoomApp.Security.ApiChallenge.SignInAgain);
     }
 });
 
