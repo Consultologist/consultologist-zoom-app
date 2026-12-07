@@ -110,7 +110,15 @@ builder.Services.Configure<CspOptions>(builder.Configuration.GetSection(CspOptio
 // The verified meeting context (from the signed X-Zoom-App-Context), in an encrypted cookie.
 builder.Services.AddSingleton<ZoomContextCookie>();
 
+// The panel's sign-in, delivered in the page rather than a cookie (#25).
+builder.Services.AddSingleton<Consultologist.ZoomApp.Panel.PanelTokens>();
+
 var app = builder.Build();
+
+// This call's Zoom user and meeting as Zoom verified them, when the panel token
+// carried them (HttpContext.Items keys).
+const string VerifiedZoomUser = "consultologist.verified-zoom-user";
+const string VerifiedMeeting = "consultologist.verified-meeting";
 
 // The Home URL (and every response) carries the CSP so the panel loads framed in
 // Zoom; set before static files so index.html carries it. Domain Allow List (the
@@ -173,17 +181,26 @@ app.Use(async (context, next) =>
             link = null;
         }
 
+        // Signed in: the page carries the panel token (#25). Zoom's panel browser
+        // doesn't keep the app's cookies (#20), so the sign-in travels in the page
+        // and the panel's script sends it on every /api call. It's honoured for at
+        // most 12 hours and never past the link's 36, and names the meeting Zoom
+        // verified for this open. The page isn't cached.
         if (link is not null)
         {
-            await context.SignInAsync(
-                CookieAuthenticationDefaults.AuthenticationScheme,
-                link.ToPrincipal(zc.Uid),
-                new AuthenticationProperties { IsPersistent = true, ExpiresUtc = link.ExpiresAtUtc, AllowRefresh = false });
+            var now = DateTimeOffset.UtcNow;
+            var expires = now + Consultologist.ZoomApp.Panel.PanelTokens.MaxLifetime;
+            var token = context.RequestServices.GetRequiredService<Consultologist.ZoomApp.Panel.PanelTokens>().Issue(
+                new Consultologist.ZoomApp.Panel.PanelTokenPayload(zc.Uid, zc.Mid, expires < link.ExpiresAtUtc ? expires : link.ExpiresAtUtc));
+            var page = await File.ReadAllTextAsync(Path.Combine(app.Environment.WebRootPath, "index.html"));
+            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-store";
+            await context.Response.WriteAsync(page.Replace(
+                "</head>", $"  <meta name=\"consultologist-panel\" content=\"{token}\" />\n</head>", StringComparison.Ordinal));
+            return;
         }
-        else
-        {
-            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        }
+
+        await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     }
 
     await next();
@@ -193,6 +210,37 @@ app.UseDefaultFiles();   // serve wwwroot/index.html at "/" (the Zoom Home URL)
 app.UseStaticFiles();
 app.UseAuthentication();
 
+// The panel's /api calls carry the panel token (#25) instead of a cookie. A genuine,
+// unexpired token is honoured while its Zoom user's link stands (the Zoom
+// connection, the 36 hours): the call is signed in as the linked clinician, and the
+// token's Zoom user and meeting are this call's verified context. A token that
+// isn't honoured answers 401 (panel-sign-in-ended); the panel then offers Sign in.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api")
+        && context.Request.Headers.TryGetValue(Consultologist.ZoomApp.Panel.PanelTokens.Header, out var sent))
+    {
+        var now = DateTimeOffset.UtcNow;
+        var payload = context.RequestServices.GetRequiredService<Consultologist.ZoomApp.Panel.PanelTokens>().Read(sent.ToString(), now);
+        var link = payload is null ? null
+            : await context.RequestServices.GetRequiredService<Consultologist.ZoomApp.Panel.IPanelSignins>().FindAsync(payload.Uid);
+        var standing = link is not null && !link.IsExpired(now)
+            && await context.RequestServices.GetRequiredService<IClinicianZoomTokens>().GetGrantAsync(link.ClinicianId) is not null;
+        if (!standing)
+        {
+            Consultologist.ZoomApp.Security.ApiChallenge.Refuse(
+                context.Response, Consultologist.ZoomApp.Security.ApiChallenge.PanelSignInEnded);
+            return;
+        }
+
+        context.User = link!.ToPrincipal(payload!.Uid);
+        context.Items[VerifiedZoomUser] = payload.Uid;
+        context.Items[VerifiedMeeting] = payload.Mid;
+    }
+
+    await next();
+});
+
 // A panel sign-in is good only for the Zoom user whose open made it: an /api call
 // whose current open (the verified context cookie) is another Zoom user's, or none,
 // answers 401. Browser sign-ins carry no Zoom user and pass.
@@ -200,7 +248,9 @@ app.Use(async (context, next) =>
 {
     if (context.Request.Path.StartsWithSegments("/api")
         && Consultologist.ZoomApp.Panel.PanelSignin.IsForAnotherZoomUser(
-            context.User, context.RequestServices.GetRequiredService<ZoomContextCookie>().Read(context)?.Uid))
+            context.User,
+            context.Items[VerifiedZoomUser] as string
+                ?? context.RequestServices.GetRequiredService<ZoomContextCookie>().Read(context)?.Uid))
     {
         Consultologist.ZoomApp.Security.ApiChallenge.Refuse(
             context.Response, Consultologist.ZoomApp.Security.ApiChallenge.DifferentZoomUser);
@@ -362,7 +412,7 @@ app.MapGet("/zoom/callback", async (
 // prefers this over the browser's getMeetingUUID.
 app.MapGet("/api/meeting/context", (HttpContext http, ZoomContextCookie contextCookie) =>
 {
-    var verified = contextCookie.Read(http)?.Mid;
+    var verified = VerifiedMeetingId(http, contextCookie);
     return Results.Ok(new { meetingId = verified, inMeeting = !string.IsNullOrEmpty(verified) });
 }).RequireAuthorization();
 
@@ -500,12 +550,17 @@ static IEnumerable<string?> SigninEmails(System.Security.Claims.ClaimsPrincipal 
     new[] { "email", System.Security.Claims.ClaimTypes.Email, "preferred_username", "upn", System.Security.Claims.ClaimTypes.Upn }
         .SelectMany(type => user.FindAll(type)).Select(c => (string?)c.Value);
 
+// The meeting Zoom verified for this call: from the panel token (#25), else the
+// meeting cookie (a browser that keeps it).
+static string? VerifiedMeetingId(HttpContext http, ZoomContextCookie contextCookie) =>
+    http.Items[VerifiedMeeting] as string ?? contextCookie.Read(http)?.Mid;
+
 // When Zoom signed a meeting context, the requested meeting must be that one —
 // the browser cannot substitute another. Absent a verified context (local dev,
 // or the header not sent) the request proceeds on the browser-supplied uuid.
 static IResult? MeetingMismatch(ZoomContextCookie contextCookie, HttpContext http, string uuid)
 {
-    var verified = contextCookie.Read(http)?.Mid;
+    var verified = VerifiedMeetingId(http, contextCookie);
     return !string.IsNullOrEmpty(verified) && !string.Equals(verified, uuid, StringComparison.Ordinal)
         ? Results.Json(new { error = "meeting_context_mismatch" }, statusCode: StatusCodes.Status403Forbidden)
         : null;

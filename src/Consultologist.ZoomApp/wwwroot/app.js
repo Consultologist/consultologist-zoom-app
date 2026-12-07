@@ -34,6 +34,7 @@ const REASONS = {
   'not-signed-in': 'not signed in',
   'different-zoom-user': 'signed in for a different Zoom user',
   'sign-in-again': 'the sign-in needs renewing',
+  'panel-sign-in-ended': 'the panel sign-in has ended',
 };
 
 function showSignIn(reason) {
@@ -41,8 +42,14 @@ function showSignIn(reason) {
   $('reason').textContent = reason ? `(${REASONS[reason] ?? reason})` : '';
 }
 
-async function api(path, options) {
-  const res = await fetch(path, { credentials: 'same-origin', ...options });
+// The panel's sign-in, put in the page by the server on a signed-in open (#25):
+// Zoom's panel browser doesn't keep the app's cookies, so every call carries it.
+const PANEL_TOKEN = document.querySelector('meta[name="consultologist-panel"]')?.content ?? null;
+
+async function api(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (PANEL_TOKEN) headers.set('X-Consultologist-Panel', PANEL_TOKEN);
+  const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
   if (res.status === 401) {
     showSignIn(res.headers.get('X-Consultologist-Reason'));
     throw new Error(SIGN_IN_NEEDED);

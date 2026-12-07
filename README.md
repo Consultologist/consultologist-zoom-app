@@ -200,7 +200,7 @@ Microsoft's sign-in page refuses to be shown inside another page (`X-Frame-Optio
    - signed in as that Zoom user's linked clinician, while their Zoom connection stands;
    - otherwise signed out, so switching Zoom accounts on one device never keeps the previous user's sign-in. A withdrawn connection also forgets the link.
 
-   The panel's sign-in carries the Zoom user it was made for. Every `/api` call checks it against the Zoom user of the current open, and answers 401 if they differ.
+   **The sign-in travels in the page, not a cookie** (#25): Zoom's panel browser doesn't keep the app's cookies (#20). On a signed-in open, the Home-URL page carries a **panel token** in `<meta name="consultologist-panel">`. It's encrypted with Data Protection, bound to the Zoom user, carries the meeting Zoom verified, and is honoured for at most 12 hours and never past the link's 36. The page isn't cached. The panel sends the token on every `/api` call (`X-Consultologist-Panel`). The app honours it while the link stands (the Zoom connection, the 36 hours), signs the call in as the linked clinician, and takes the call's verified meeting from it. A token that isn't honoured answers 401 (`panel-sign-in-ended`), and the panel offers Sign in.
 
 The trust is the Zoom account's: whoever is signed in to Zoom as a linked Zoom user, on any device, gets that clinician's panel. Three things bound it:
 - **The email:** the Zoom account's email must match the clinician's.

@@ -15,13 +15,15 @@ public static class ApiChallenge
     public static readonly PathString ApiPrefix = "/api";
 
     /// <summary>Why an /api call was refused, for the panel to show: one of
-    /// <see cref="NotSignedIn"/>, <see cref="DifferentZoomUser"/>, <see cref="SignInAgain"/>.
+    /// <see cref="NotSignedIn"/>, <see cref="DifferentZoomUser"/>, <see cref="SignInAgain"/>,
+    /// <see cref="PanelSignInEnded"/>.
     /// No personal detail, only which check failed.</summary>
     public const string ReasonHeader = "X-Consultologist-Reason";
 
     public const string NotSignedIn = "not-signed-in";
     public const string DifferentZoomUser = "different-zoom-user";
     public const string SignInAgain = "sign-in-again";
+    public const string PanelSignInEnded = "panel-sign-in-ended";
 
     /// <summary>Answers 401 with the reason.</summary>
     public static void Refuse(HttpResponse response, string reason)
