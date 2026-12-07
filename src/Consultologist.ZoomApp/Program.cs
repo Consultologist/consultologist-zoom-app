@@ -54,7 +54,6 @@ builder.Services.Configure<Microsoft.AspNetCore.Authentication.OpenIdConnect.Ope
 
 builder.Services.AddAuthorization();
 builder.Services.AddDataProtection();
-builder.Services.AddControllersWithViews(); // brings in the Identity.Web UI sign-in/out endpoints
 
 // --- The engine client (.Core), base URL from config, delegated bearer per call. ---
 builder.Services.AddHttpClient<EngineApiClient>(client =>
@@ -139,6 +138,14 @@ var engineScope = app.Configuration["Engine:AccessAsUserScope"]
     ?? throw new InvalidOperationException("Engine:AccessAsUserScope is not configured.");
 var transcriptSlot = app.Configuration["Engine:TranscriptInputSlot"]
     ?? throw new InvalidOperationException("Engine:TranscriptInputSlot is not configured.");
+
+// ----- Sign-in for the panel -----
+
+// The panel runs in the Zoom client's own browser, with its own cookies, so its
+// first /api call is not signed in and gets 401 (ApiChallenge); app.js then comes
+// here. Signed out, the authorization challenge redirects to Microsoft and back;
+// signed in, this returns the panel to its home page.
+app.MapGet("/signin", () => Results.Redirect("/")).RequireAuthorization();
 
 // ----- Zoom OAuth (Leg 2 connect) -----
 
