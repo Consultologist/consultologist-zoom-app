@@ -69,7 +69,8 @@ the Zoom app config and `Zoom:RedirectUri`.
 ## Operator runbook (deferred — not done by the scaffold)
 
 ### 1. Zoom General app (Marketplace → Develop → Build App → General app)
-- **OAuth:** user-managed; scope `cloud_recording:read`; redirect URL
+- **OAuth:** user-managed; scopes `cloud_recording:read` and `user:read` (the
+  latter reads the connected account's email and sign-in method); redirect URL
   `https://<host>/zoom/callback`.
 - **Home URL** `https://<host>/` (in-client panel). Add the panel's **capabilities**
   (`getRunningContext`, `getMeetingContext`, `getMeetingUUID`, `getUserContext`,
@@ -122,6 +123,47 @@ package sends none. Any other package starts nothing, and the panel shows
 If the package can't be read, the job starts as before and the engine judges it.
 Works with packages at specVersion 30 and 31 alike (`PackageFit`).
 
+## Which Zoom accounts can connect
+
+At connect, the app asks Zoom who the account is (`GET users/me`: its email,
+how it signs in, and which Zoom account it belongs to) and keeps the token only
+when the account fits the clinician's Consultologist sign-in
+(`ZoomAccountGate`):
+
+| Consultologist sign-in | Zoom account it may connect |
+|---|---|
+| Personal Microsoft account | Signs in with **Microsoft** (`login_types` 27) |
+| Organisational account | Signs in with **single sign-on** (101) and belongs to the Zoom account the operator **paired** with the organisation (its Entra tenant) |
+| Organisational account, approved exception | Signs in with **Microsoft** (27) and is the Zoom account the operator **approved** for that clinician (for clinics without Zoom SSO) |
+
+In every case the Zoom account's email must be one of the addresses on the
+clinician's sign-in (the `email`, `preferred_username` and `upn` claims),
+compared without regard to case. Google, Apple, Facebook and
+email-and-password Zoom accounts are always refused.
+
+Any refusal keeps nothing. When an approval could fix it (an organisation not
+yet paired, or a work Microsoft account needing an exception), the app records a
+**request** and the page shows a reference for the clinician to quote to
+support (`Support:Email`).
+
+### Approving requests
+
+The operator runs the app's command line on their own machine, signed in with
+`az` (*Storage Table Data Contributor* on the app's storage). The app has no web
+endpoint for this.
+
+```bash
+dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri https://<account>.table.core.windows.net list
+dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri … approve <reference>
+dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri … reject <reference>
+dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri … withdraw <reference>
+```
+
+- `approve` records the pairing or the exception; the clinician then connects again.
+- Re-pairing an organisation with another Zoom account deletes the Zoom tokens the old pairing allowed.
+- `withdraw` removes an approval (by the reference it was approved from) and
+  deletes the stored Zoom tokens it allowed, so the change takes effect at once.
+
 ## Configuration
 
 | Key | Meaning |
@@ -134,7 +176,8 @@ Works with packages at specVersion 30 and 31 alike (`PackageFit`).
 | `Storage:TableServiceUri` | The table endpoint for the durable stores (identity-only; *Storage Table Data Contributor* for the identity). Unset = in-memory stores. |
 | `Zoom:ClientId` / `ClientSecret` | The Zoom General app's OAuth credentials. |
 | `Zoom:RedirectUri` | `https://<host>/zoom/callback`. |
-| `Zoom:Scopes` | `cloud_recording:read`. |
+| `Zoom:Scopes` | `cloud_recording:read` and `user:read`. |
+| `Support:Email` | The address a refused clinician is told to email with their reference. Unset = "contact Consultologist support". |
 
 Secrets live in the git-ignored `appsettings.Development.json` (local) or App
 Service settings (deployed); the checked-in `appsettings.json` carries placeholders.

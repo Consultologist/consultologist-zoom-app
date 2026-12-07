@@ -15,7 +15,7 @@ public sealed class ZoomOptions
     public string RedirectUri { get; set; } = string.Empty;
 
     /// <summary>User-OAuth scopes — the transcript needs <c>cloud_recording:read</c>.</summary>
-    public string[] Scopes { get; set; } = { "cloud_recording:read" };
+    public string[] Scopes { get; set; } = { "cloud_recording:read", "user:read" };
 
     public string AuthorizeEndpoint { get; set; } = "https://zoom.us/oauth/authorize";
 

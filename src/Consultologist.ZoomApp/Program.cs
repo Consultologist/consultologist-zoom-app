@@ -1,3 +1,4 @@
+using Consultologist.ZoomApp.Approvals;
 using Consultologist.ZoomApp.Core.Engine;
 using Consultologist.ZoomApp.Core.Meetings;
 using Consultologist.ZoomApp.Core.Security;
@@ -13,6 +14,12 @@ using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
 using Microsoft.Identity.Web;
+
+// The operator's command line (approve, reject, withdraw), run locally with az; never part of the web host.
+if (args is ["operator", ..])
+{
+    return await OperatorCommand.RunFromCommandLineAsync(args[1..], Console.Out);
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -64,12 +71,16 @@ if (!string.IsNullOrWhiteSpace(tableServiceUri))
     builder.Services.AddSingleton(new TableServiceClient(new Uri(tableServiceUri), new DefaultAzureCredential()));
     builder.Services.AddSingleton<IClinicianZoomTokens, TableClinicianZoomTokens>();
     builder.Services.AddSingleton<IMeetingJobMap, TableMeetingJobMap>();
+    builder.Services.AddSingleton<IApprovalRows, TableApprovalRows>();
 }
 else
 {
     builder.Services.AddSingleton<IClinicianZoomTokens, InMemoryClinicianZoomTokens>();
     builder.Services.AddSingleton<IMeetingJobMap, InMemoryMeetingJobMap>();
+    builder.Services.AddSingleton<IApprovalRows, InMemoryApprovalRows>();
 }
+
+builder.Services.AddSingleton<ZoomApprovals>();
 
 // --- CSP: the webview is framed by the Zoom client (frame-ancestors); configurable. ---
 builder.Services.Configure<CspOptions>(builder.Configuration.GetSection(CspOptions.Section));
@@ -124,15 +135,43 @@ var transcriptSlot = app.Configuration["Engine:TranscriptInputSlot"]
 app.MapGet("/zoom/connect", (System.Security.Claims.ClaimsPrincipal user, ZoomClient zoom) =>
     Results.Redirect(zoom.BuildAuthorizeUrl(state: Clinician(user)))).RequireAuthorization();
 
-// Zoom returns here with a code; store the clinician's token and return to the panel.
+// Zoom returns here with a code. The token is kept only for a Zoom account the
+// account rule admits (ZoomAccountGate): Microsoft for a personal Consultologist
+// account; for an organisational one, SSO in the Zoom account paired with the
+// organisation, or Microsoft as an approved exception; the email always the
+// clinician's own. A refusal an operator could approve leaves a request, and the
+// page gives its reference to quote to support. Nothing is kept on any refusal.
 app.MapGet("/zoom/callback", async (
     string code, string? state, System.Security.Claims.ClaimsPrincipal user,
-    ZoomClient zoom, IClinicianZoomTokens tokens, CancellationToken ct) =>
+    ZoomClient zoom, IClinicianZoomTokens tokens, ZoomApprovals approvals, IConfiguration config, CancellationToken ct) =>
 {
     var clinician = Clinician(user);
+    var tenant = user.GetTenantId();
     var set = await zoom.ExchangeCodeAsync(code, ct);
-    await tokens.StoreAsync(clinician, set, ct);
-    return Results.Redirect("/");
+    var account = await zoom.GetUserAsync(set.AccessToken, ct);
+    var approved = string.IsNullOrWhiteSpace(tenant) ? ZoomApprovalsFor.None : await approvals.ForAsync(tenant, clinician, ct);
+    var decision = ZoomAccountGate.Check(account, new ClinicianSignin(tenant, SigninEmails(user)), approved);
+    if (decision.Allowed)
+    {
+        await tokens.StoreAsync(clinician, set, new ZoomTokenGrant(tenant!, decision.AllowedBy!), ct);
+        return Results.Redirect("/");
+    }
+
+    var paragraphs = new List<string> { decision.Refusal! };
+    if (decision.Request is { } kind)
+    {
+        var email = SigninEmails(user).FirstOrDefault(e => !string.IsNullOrWhiteSpace(e));
+        var reference = await approvals.RequestAsync(kind, clinician, tenant!, account.AccountId!, email, ct);
+        var support = config["Support:Email"];
+        paragraphs.Add(string.IsNullOrWhiteSpace(support)
+            ? $"To ask for it, contact Consultologist support and quote the reference {reference}."
+            : $"To ask for it, email {support} and quote the reference {reference}.");
+    }
+
+    var body = string.Concat(paragraphs.Select(p => $"<p>{System.Net.WebUtility.HtmlEncode(p)}</p>"));
+    return Results.Content(
+        $"<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><title>Consultologist for Zoom</title>{body}<p><a href=\"/\">Back</a></p></html>",
+        "text/html", System.Text.Encoding.UTF8, StatusCodes.Status403Forbidden);
 }).RequireAuthorization();
 
 // ----- The panel-facing API (the only surface the browser calls) -----
@@ -225,11 +264,17 @@ app.MapGet("/api/jobs/{jobId}", async (
 }).RequireAuthorization();
 
 app.Run();
+return 0;
 
 // The clinician's stable id — the Entra object id — keys both the Zoom token
 // store and the meeting->job map.
 static string Clinician(System.Security.Claims.ClaimsPrincipal user) =>
     user.GetObjectId() ?? throw new InvalidOperationException("No Entra object id on the signed-in user.");
+
+// The addresses on the clinician's Entra sign-in that a Zoom account's email may match.
+static IEnumerable<string?> SigninEmails(System.Security.Claims.ClaimsPrincipal user) =>
+    new[] { "email", System.Security.Claims.ClaimTypes.Email, "preferred_username", "upn", System.Security.Claims.ClaimTypes.Upn }
+        .SelectMany(type => user.FindAll(type)).Select(c => (string?)c.Value);
 
 // The pinned package's fit for the transcript slot; null when the package can't
 // be read (the engine down or refusing, a body that isn't the contract), so the
