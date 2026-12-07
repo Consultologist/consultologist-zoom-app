@@ -169,6 +169,16 @@ dotnet run --project src/Consultologist.ZoomApp -- operator --table-uri … with
 - `withdraw` removes an approval (by the reference it was approved from) and
   deletes the stored Zoom tokens it allowed, so the change takes effect at once.
 
+## Generate when ready
+
+Zoom makes a meeting's cloud-recording **audio transcript** only after the recording is processed, usually after the meeting ends, when the panel no longer has the meeting. So **Generate** pressed in the meeting:
+- **starts the consult at once** if the transcript already exists;
+- **otherwise records a pending request** (202), and the panel says the consult starts by itself when the transcript is ready.
+
+A background poller (`GenerateWhenReady`) checks the waiting requests every `Generation:PollSeconds`, with each clinician's own Zoom token. When the transcript exists, it starts the consult as the clinician: the same checks as Generate, then the meeting-to-job record. A request that can't start says why: sign in again (the engine token is gone, #16), Zoom not connected, or the workflow needs the web app. A request expires after `Generation:ExpiryHours`. Requests are kept in the table `ZoomPendingGenerations`, encrypted like `ZoomTokens`, with no transcript or consult text.
+
+Only the audio transcript is used (`TRANSCRIPT` / `audio_transcript`), never the closed-caption VTT, which holds the live captions. Zoom's "transcript completed" webhook would be faster, but it needs a Business licence, so the app polls (#18).
+
 ## How the panel looks
 
 The panel opens on a single **Sign in** screen and shows the meeting view (Generate, the meeting's consults) only once signed in. Outside Zoom it says to open the app inside Zoom.
@@ -218,6 +228,8 @@ A successful Zoom connection records the link too, so after the first time the p
 | `Zoom:RedirectUri` | `https://<host>/zoom/callback`. |
 | `Zoom:Scopes` | `cloud_recording:read` and `user:read`. |
 | `Support:Email` | The address a refused clinician is told to email with their reference. Unset = "contact Consultologist support". |
+| `Generation:PollSeconds` | How often waiting Generate requests are checked for Zoom's transcript. Default 120. |
+| `Generation:ExpiryHours` | How long a Generate request waits for the transcript before it expires. Default 24. |
 
 Secrets live in the git-ignored `appsettings.Development.json` (local) or App
 Service settings (deployed); the checked-in `appsettings.json` carries placeholders.

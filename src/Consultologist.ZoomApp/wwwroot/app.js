@@ -65,6 +65,28 @@ async function loadConsults() {
   }
 }
 
+// Where a Generate pressed before Zoom's transcript existed stands (#18).
+const PENDING_REASONS = {
+  'sign-in-again': 'sign in again, then press Generate',
+  'zoom-not-connected': 'connect your Zoom account, then press Generate',
+  'needs-web-app': 'this workflow needs the web app',
+};
+
+async function loadPending() {
+  if (!meetingUuid) return;
+  const res = await api(`/api/meeting/${encodeURIComponent(meetingUuid)}/pending`);
+  const line = $('pending');
+  if (res.status !== 200) { line.textContent = ''; return; }
+  const p = await res.json();
+  const at = new Date(p.requestedAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  line.textContent = {
+    waiting: `Waiting for Zoom's transcript (requested ${at}). The consult starts by itself when it's ready, usually a few minutes after the meeting ends; you can close this panel.`,
+    started: '',
+    failed: `Couldn't start the consult: ${PENDING_REASONS[p.reason] ?? p.reason}.`,
+    expired: `Zoom's transcript didn't arrive within a day of the request (${at}). Press Generate to try again.`,
+  }[p.status] ?? '';
+}
+
 async function pollJob(jobId) {
   for (;;) {
     const res = await api(`/api/jobs/${encodeURIComponent(jobId)}`);
@@ -106,7 +128,13 @@ async function generate() {
   try {
     const res = await api(`/api/meeting/${encodeURIComponent(meetingUuid)}/generate`, { method: 'POST' });
     if (res.status === 409) { setStatus('Connect your Zoom account first.'); return; }
-    if (res.status === 404) { setStatus('No transcript found for this meeting yet.'); return; }
+    if (res.status === 202) {
+      // Zoom makes the transcript after the recording is processed, usually after
+      // the meeting ends; the app starts the consult then, without this panel.
+      setStatus('');
+      await loadPending();
+      return;
+    }
     if (res.status === 422) { showNeedsWebApp(await res.json()); return; }
     if (!res.ok) { setStatus(`Could not start: ${res.status}`); return; }
     const { jobId } = await res.json();
@@ -152,6 +180,7 @@ async function main() {
       $('meeting').textContent = 'In meeting.';
       $('generate').disabled = false;
       await loadConsults();
+      await loadPending();
     } else {
       $('meeting').textContent = 'Open the app during a meeting to use its transcript.';
     }
